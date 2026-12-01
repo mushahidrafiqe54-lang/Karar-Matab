@@ -1,0 +1,1027 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  ArrowLeft,
+  BarChart3,
+  Package,
+  ShoppingBag,
+  LayoutGrid,
+  Settings,
+  Plus,
+  Pencil,
+  Trash2,
+  Download,
+  Upload,
+  AlertTriangle,
+  Tag,
+  LogOut,
+} from 'lucide-react';
+import { AdminLoginScreen } from './AdminLoginScreen';
+import {
+  StoreProduct,
+  HomepageSectionConfig,
+  StoreSettings,
+  CouponRecord,
+  UserSession,
+  ProductType,
+} from '../types/store';
+import { OrderRecord } from './CartDrawer';
+import { formatCurrency } from '../i18n/translations';
+
+interface AdminDashboardProps {
+  session: UserSession | null;
+  products: StoreProduct[];
+  sections: HomepageSectionConfig[];
+  settings: StoreSettings;
+  onAdminAuthenticated: (user: UserSession) => void;
+  onRefreshStorefront: () => Promise<void>;
+  onLogout?: () => void;
+  onBackHome: (sectionId?: string) => void;
+}
+
+export const AdminDashboard: React.FC<AdminDashboardProps> = ({
+  session,
+  products,
+  sections,
+  settings,
+  onAdminAuthenticated,
+  onRefreshStorefront,
+  onLogout,
+  onBackHome,
+}) => {
+  const [adminConfigured, setAdminConfigured] = useState<boolean | null>(null);
+  const [tab, setTab] = useState<'overview' | 'products' | 'orders' | 'sections' | 'settings'>('overview');
+
+  const [metrics, setMetrics] = useState({
+    totalRevenue: 0,
+    totalOrders: 0,
+    totalProducts: products.length,
+    lowStockCount: 0,
+    customersCount: 0,
+    newsletterCount: 0,
+  });
+  const [lowStockProducts, setLowStockProducts] = useState<StoreProduct[]>([]);
+  const [orders, setOrders] = useState<(OrderRecord & { paymentMethod?: string })[]>([]);
+  const [coupons, setCoupons] = useState<CouponRecord[]>([]);
+
+  // Product Form State
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [prodForm, setProdForm] = useState({
+    title: '',
+    category: 'immunity',
+    subcategory: 'Herbal Tonics',
+    brand: 'Karar Matab Classical',
+    sku: '',
+    barcode: '',
+    productType: 'physical' as ProductType,
+    price: 999,
+    originalPrice: 1299,
+    stock: 25,
+    lowStockThreshold: 8,
+    image: '/assets/extracted/best_1.png',
+    videoUrl: '',
+    shortDescription: '',
+    description: '',
+    ingredients: '',
+    sizes: 'Regular Family Bundle, Large Value Bundle',
+    colors: 'Natural Botanical, Classical Glass Jar',
+    isFeatured: false,
+    isBestseller: false,
+    isNewArrival: true,
+    isTrending: false,
+    isSpecialOffer: false,
+    isFlashSale: false,
+  });
+
+  // Bulk Import State
+  const [bulkText, setBulkText] = useState('');
+  const [bulkStatus, setBulkStatus] = useState<string | null>(null);
+
+  // Sections & Settings Drafts
+  const [sectionDrafts, setSectionDrafts] = useState<HomepageSectionConfig[]>(sections);
+  const [settingsDraft, setSettingsDraft] = useState<StoreSettings>(settings);
+  const [newCoupon, setNewCoupon] = useState({ code: '', type: 'percent' as 'percent' | 'flat' | 'freeship', value: 15 });
+  const [saveBanner, setSaveBanner] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSectionDrafts(sections);
+  }, [sections]);
+
+  useEffect(() => {
+    setSettingsDraft(settings);
+  }, [settings]);
+
+  useEffect(() => {
+    fetch('/api/auth/admin-status')
+      .then((r) => r.json())
+      .then((d) => setAdminConfigured(Boolean(d.configured)))
+      .catch(() => setAdminConfigured(false));
+  }, []);
+
+  const loadAdminOverview = useCallback(async () => {
+    if (!session?.token || session.role !== 'admin') return;
+    const resp = await fetch('/api/admin/overview', {
+      headers: { Authorization: `Bearer ${session.token}` },
+    });
+    if (resp.ok) {
+      const data = await resp.json();
+      setMetrics(data.metrics);
+      setLowStockProducts(data.lowStockProducts || []);
+      setOrders(data.orders || []);
+      setCoupons(data.coupons || []);
+    }
+  }, [session?.token, session?.role]);
+
+  useEffect(() => {
+    loadAdminOverview();
+  }, [loadAdminOverview]);
+
+  const resetProdForm = () => {
+    setEditingId(null);
+    setProdForm({
+      title: '',
+      category: 'immunity',
+      subcategory: 'Herbal Tonics',
+      brand: 'Karar Matab Classical',
+      sku: '',
+      barcode: '',
+      productType: 'physical',
+      price: 999,
+      originalPrice: 1299,
+      stock: 25,
+      lowStockThreshold: 8,
+      image: '/assets/extracted/best_1.png',
+      videoUrl: '',
+      shortDescription: '',
+      description: '',
+      ingredients: '',
+      sizes: 'Regular Family Bundle, Large Value Bundle',
+      colors: 'Natural Botanical, Classical Glass Jar',
+      isFeatured: false,
+      isBestseller: false,
+      isNewArrival: true,
+      isTrending: false,
+      isSpecialOffer: false,
+      isFlashSale: false,
+    });
+  };
+
+  const handleSaveProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!session?.token) return;
+    const payload = {
+      ...prodForm,
+      sizes: prodForm.sizes.split(',').map((s) => s.trim()).filter(Boolean),
+      colors: prodForm.colors.split(',').map((s) => s.trim()).filter(Boolean),
+    };
+    const url = editingId ? `/api/admin/products/${editingId}` : '/api/admin/products';
+    const method = editingId ? 'PUT' : 'POST';
+    const resp = await fetch(url, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    if (resp.ok) {
+      resetProdForm();
+      await onRefreshStorefront();
+      await loadAdminOverview();
+      setSaveBanner(editingId ? 'Product updated in database!' : 'New product published to store!');
+    }
+  };
+
+  const handleDeleteProduct = async (id: string) => {
+    if (!session?.token) return;
+    await fetch(`/api/admin/products/${id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${session.token}` },
+    });
+    await onRefreshStorefront();
+    await loadAdminOverview();
+  };
+
+  const handleBulkImport = async () => {
+    if (!session?.token || !bulkText.trim()) return;
+    setBulkStatus(null);
+    try {
+      const parsed = JSON.parse(bulkText);
+      const list = Array.isArray(parsed) ? parsed : [parsed];
+      const resp = await fetch('/api/admin/products/bulk-import', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.token}`,
+        },
+        body: JSON.stringify({ products: list }),
+      });
+      const data = await resp.json();
+      if (resp.ok) {
+        setBulkStatus(`Imported ${data.imported} products successfully!`);
+        setBulkText('');
+        await onRefreshStorefront();
+        await loadAdminOverview();
+      } else {
+        setBulkStatus(data.error || 'Import failed.');
+      }
+    } catch {
+      setBulkStatus('Please paste valid JSON array (e.g. [{"title":"Moringa Powder","category":"herbs","price":850}]).');
+    }
+  };
+
+  const handleExportProducts = async () => {
+    if (!session?.token) return;
+    const resp = await fetch('/api/admin/products/export', {
+      headers: { Authorization: `Bearer ${session.token}` },
+    });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const blob = new Blob([JSON.stringify(data.products, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'karar-matab-products.json';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleUpdateOrderStatus = async (trackingId: string, statusStep: number) => {
+    if (!session?.token) return;
+    await fetch(`/api/admin/orders/${trackingId}/status`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.token}`,
+      },
+      body: JSON.stringify({ statusStep }),
+    });
+    loadAdminOverview();
+  };
+
+  const handleSaveSections = async () => {
+    if (!session?.token) return;
+    await fetch('/api/admin/sections', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.token}`,
+      },
+      body: JSON.stringify({ sections: sectionDrafts }),
+    });
+    await onRefreshStorefront();
+    setSaveBanner('Homepage sections updated!');
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!session?.token) return;
+    await fetch('/api/admin/settings', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.token}`,
+      },
+      body: JSON.stringify(settingsDraft),
+    });
+    await onRefreshStorefront();
+    setSaveBanner('Store configuration & currency saved!');
+  };
+
+  const handleAddCoupon = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!session?.token || !newCoupon.code.trim()) return;
+    await fetch('/api/admin/coupons', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.token}`,
+      },
+      body: JSON.stringify(newCoupon),
+    });
+    setNewCoupon({ code: '', type: 'percent', value: 15 });
+    await onRefreshStorefront();
+    await loadAdminOverview();
+  };
+
+  const isAdmin = session?.role === 'admin';
+
+  if (!isAdmin) {
+    return (
+      <AdminLoginScreen
+        adminConfigured={adminConfigured}
+        onAdminAuthenticated={onAdminAuthenticated}
+        onAdminClaimed={() => setAdminConfigured(true)}
+        onBackHome={onBackHome}
+      />
+    );
+  }
+
+  return (
+    <div className="bg-white dark:bg-[#0B160D] pb-14">
+      <div className="border-b border-gray-200 dark:border-[#1E3522] bg-[#F7FAF7] dark:bg-[#0F1F12] px-4 py-2.5">
+        <div className="mx-auto flex max-w-[1160px] items-center justify-between text-xs">
+          <button
+            type="button"
+            onClick={() => onBackHome()}
+            className="inline-flex items-center gap-1.5 font-bold text-[#023F12] dark:text-[#86EFAC] hover:text-[#0AA725]"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back to Storefront
+          </button>
+          <div className="flex items-center gap-4">
+            <span className="font-semibold text-gray-500 dark:text-gray-400">
+              Karar Matab / <strong className="text-[#023F12] dark:text-[#FACC15]">Admin Dashboard</strong>
+            </span>
+            {onLogout && (
+              <button
+                type="button"
+                onClick={onLogout}
+                className="inline-flex items-center gap-1 rounded-md border border-gray-200 dark:border-[#2B4B30] px-2.5 py-1 font-bold text-gray-700 dark:text-gray-200 hover:border-red-300 hover:text-red-600 transition-colors"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Sign Out
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="mx-auto max-w-[1160px] px-4 pt-8">
+          <div className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h1 className="text-2xl font-extrabold text-[#142314] dark:text-white">
+                  Store Admin Dashboard
+                </h1>
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  Manage products, stock alerts, bulk import/export, orders, homepage sections, and store configuration.
+                </p>
+              </div>
+              {saveBanner && (
+                <span className="rounded-full bg-[#EFF9EE] px-4 py-1.5 text-xs font-bold text-[#024414]">
+                  {saveBanner}
+                </span>
+              )}
+            </div>
+
+            {/* Admin Nav Tabs */}
+            <div className="flex flex-wrap gap-2 border-b border-gray-200 dark:border-[#1E3522] pb-3">
+              {[
+                { id: 'overview' as const, label: 'Overview & Alerts', icon: BarChart3 },
+                { id: 'products' as const, label: `Products (${products.length})`, icon: Package },
+                { id: 'orders' as const, label: `Orders (${orders.length})`, icon: ShoppingBag },
+                { id: 'sections' as const, label: 'Homepage Sections', icon: LayoutGrid },
+                { id: 'settings' as const, label: 'Settings & Coupons', icon: Settings },
+              ].map((t) => {
+                const Icon = t.icon;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      setTab(t.id);
+                      setSaveBanner(null);
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition-colors ${
+                      tab === t.id
+                        ? 'bg-[#024414] text-white'
+                        : 'border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] text-gray-700 dark:text-gray-300'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {tab === 'overview' && (
+              <div className="space-y-6">
+                <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+                  <div className="rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-[#F2FBF0] dark:bg-[#101E13] p-4">
+                    <p className="text-xs font-bold text-gray-500">Total Revenue</p>
+                    <p className="mt-1 text-2xl font-extrabold text-[#024414] dark:text-[#FACC15] tabular-nums">
+                      {formatCurrency(metrics.totalRevenue, settings.currency)}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-4">
+                    <p className="text-xs font-bold text-gray-500">Total Orders</p>
+                    <p className="mt-1 text-2xl font-extrabold text-[#142314] dark:text-white tabular-nums">
+                      {metrics.totalOrders}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-4">
+                    <p className="text-xs font-bold text-gray-500">Catalog Products</p>
+                    <p className="mt-1 text-2xl font-extrabold text-[#142314] dark:text-white tabular-nums">
+                      {metrics.totalProducts}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 p-4">
+                    <p className="text-xs font-bold text-amber-800 dark:text-amber-300">Low Stock Alerts</p>
+                    <p className="mt-1 text-2xl font-extrabold text-amber-900 dark:text-amber-200 tabular-nums">
+                      {metrics.lowStockCount}
+                    </p>
+                  </div>
+                </div>
+
+                {lowStockProducts.length > 0 && (
+                  <div className="rounded-2xl border border-amber-200 bg-white dark:bg-[#101E13] p-5">
+                    <div className="flex items-center gap-2 text-amber-700 font-extrabold text-sm mb-3">
+                      <AlertTriangle className="h-4 w-4" />
+                      Low Stock Inventory Alerts
+                    </div>
+                    <div className="space-y-2">
+                      {lowStockProducts.map((p) => (
+                        <div
+                          key={p.id}
+                          className="flex items-center justify-between rounded-xl border border-amber-100 bg-amber-50/40 px-3.5 py-2 text-xs"
+                        >
+                          <span className="font-bold text-[#142314] dark:text-white">
+                            {p.title} ({p.sku})
+                          </span>
+                          <span className="font-extrabold text-red-600 tabular-nums">
+                            {p.stock} left (Threshold: {p.lowStockThreshold})
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {tab === 'products' && (
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+                {/* Product Add/Edit Form */}
+                <form
+                  onSubmit={handleSaveProduct}
+                  className="lg:col-span-5 rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-[#FAFAFA] dark:bg-[#101E13] p-5 space-y-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-extrabold text-[#142314] dark:text-white">
+                      {editingId ? 'Edit Product' : 'Add New Product'}
+                    </h2>
+                    {editingId && (
+                      <button
+                        type="button"
+                        onClick={resetProdForm}
+                        className="text-xs font-bold text-[#0AA725]"
+                      >
+                        Cancel Edit
+                      </button>
+                    )}
+                  </div>
+
+                  <input
+                    type="text"
+                    required
+                    placeholder="Product Name *"
+                    value={prodForm.title}
+                    onChange={(e) => setProdForm({ ...prodForm, title: e.target.value })}
+                    className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs"
+                  />
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={prodForm.category}
+                      onChange={(e) => setProdForm({ ...prodForm, category: e.target.value })}
+                      className="rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs"
+                    >
+                      <option value="herbs">Piles &amp; Gut Care</option>
+                      <option value="joint">Joint &amp; Pain Relief</option>
+                      <option value="vitality">Men's Vitality</option>
+                      <option value="immunity">Immunity &amp; Stamina</option>
+                      <option value="oils">Herbal Oils</option>
+                    </select>
+                    <select
+                      value={prodForm.productType}
+                      onChange={(e) =>
+                        setProdForm({ ...prodForm, productType: e.target.value as ProductType })
+                      }
+                      className="rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs"
+                    >
+                      <option value="physical">Physical Product</option>
+                      <option value="simple">Simple Product</option>
+                      <option value="variable">Variable Product</option>
+                      <option value="digital">Digital Product</option>
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      placeholder="Brand"
+                      value={prodForm.brand}
+                      onChange={(e) => setProdForm({ ...prodForm, brand: e.target.value })}
+                      className="rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Subcategory"
+                      value={prodForm.subcategory}
+                      onChange={(e) => setProdForm({ ...prodForm, subcategory: e.target.value })}
+                      className="rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      placeholder="SKU (e.g. KM-101)"
+                      value={prodForm.sku}
+                      onChange={(e) => setProdForm({ ...prodForm, sku: e.target.value })}
+                      className="rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Barcode"
+                      value={prodForm.barcode}
+                      onChange={(e) => setProdForm({ ...prodForm, barcode: e.target.value })}
+                      className="rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-bold text-gray-500">Sale Price</label>
+                      <input
+                        type="number"
+                        required
+                        min={1}
+                        value={prodForm.price}
+                        onChange={(e) => setProdForm({ ...prodForm, price: Number(e.target.value) })}
+                        className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-gray-500">Regular Price</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={prodForm.originalPrice}
+                        onChange={(e) =>
+                          setProdForm({ ...prodForm, originalPrice: Number(e.target.value) })
+                        }
+                        className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-gray-500">Stock Qty</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={prodForm.stock}
+                        onChange={(e) => setProdForm({ ...prodForm, stock: Number(e.target.value) })}
+                        className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <input
+                    type="text"
+                    placeholder="Featured Image Path or URL"
+                    value={prodForm.image}
+                    onChange={(e) => setProdForm({ ...prodForm, image: e.target.value })}
+                    className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Sizes (comma separated)"
+                    value={prodForm.sizes}
+                    onChange={(e) => setProdForm({ ...prodForm, sizes: e.target.value })}
+                    className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Key Ingredients"
+                    value={prodForm.ingredients}
+                    onChange={(e) => setProdForm({ ...prodForm, ingredients: e.target.value })}
+                    className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs"
+                  />
+                  <textarea
+                    rows={2}
+                    placeholder="Full Product Description"
+                    value={prodForm.description}
+                    onChange={(e) => setProdForm({ ...prodForm, description: e.target.value })}
+                    className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs"
+                  />
+
+                  <div className="grid grid-cols-3 gap-2 text-[11px] font-semibold">
+                    {[
+                      ['isFeatured', 'Featured'],
+                      ['isBestseller', 'Bestseller'],
+                      ['isNewArrival', 'New Arrival'],
+                      ['isTrending', 'Trending'],
+                      ['isSpecialOffer', 'Special Offer'],
+                      ['isFlashSale', 'Flash Sale'],
+                    ].map(([key, label]) => (
+                      <label key={key} className="flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(prodForm[key as keyof typeof prodForm])}
+                          onChange={(e) =>
+                            setProdForm({ ...prodForm, [key]: e.target.checked })
+                          }
+                        />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="btn-sheen inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#024414] py-2.5 text-xs font-extrabold text-white"
+                  >
+                    <Plus className="h-4 w-4" />
+                    {editingId ? 'Save Changes' : 'Add Product'}
+                  </button>
+
+                  {/* Bulk Import / Export */}
+                  <div className="border-t border-gray-200 dark:border-[#1E3522] pt-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-extrabold text-[#142314] dark:text-white">
+                        Bulk Import / Export
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleExportProducts}
+                        className="inline-flex items-center gap-1 rounded-lg border border-gray-300 bg-white px-2.5 py-1 text-[11px] font-bold text-[#024414]"
+                      >
+                        <Download className="h-3 w-3" />
+                        Export JSON
+                      </button>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={bulkText}
+                      onChange={(e) => setBulkText(e.target.value)}
+                      placeholder='Paste JSON array e.g. [{"title":"Moringa Powder","category":"herbs","price":750,"stock":30}]'
+                      className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-2.5 py-1.5 text-[11px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleBulkImport}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#EFF9EE] py-1.5 text-xs font-bold text-[#024414]"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      Bulk Import Products
+                    </button>
+                    {bulkStatus && <p className="text-[11px] font-semibold text-[#024414]">{bulkStatus}</p>}
+                  </div>
+                </form>
+
+                {/* Product List Table */}
+                <div className="lg:col-span-7 space-y-2.5">
+                  {products.map((prod) => (
+                    <div
+                      key={prod.id}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-3"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <img
+                          src={prod.image}
+                          alt={prod.title}
+                          className="h-12 w-12 shrink-0 rounded-lg border border-gray-100 bg-white object-contain p-1"
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-extrabold text-[#142314] dark:text-white">
+                            {prod.title}
+                          </p>
+                          <p className="text-[11px] text-gray-500">
+                            {prod.sku} · {prod.productType} · Stock:{' '}
+                            <strong className={prod.stock <= prod.lowStockThreshold ? 'text-red-600' : 'text-[#024414]'}>
+                              {prod.stock}
+                            </strong>
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-xs font-extrabold text-[#024414] dark:text-[#FACC15] tabular-nums">
+                          {formatCurrency(prod.price, settings.currency)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingId(prod.id);
+                            setProdForm({
+                              title: prod.title,
+                              category: prod.category,
+                              subcategory: prod.subcategory,
+                              brand: prod.brand,
+                              sku: prod.sku,
+                              barcode: prod.barcode,
+                              productType: prod.productType,
+                              price: prod.price,
+                              originalPrice: prod.originalPrice || 0,
+                              stock: prod.stock,
+                              lowStockThreshold: prod.lowStockThreshold,
+                              image: prod.image,
+                              videoUrl: prod.videoUrl || '',
+                              shortDescription: prod.shortDescription,
+                              description: prod.description,
+                              ingredients: prod.ingredients,
+                              sizes: prod.sizes.join(', '),
+                              colors: prod.colors.join(', '),
+                              isFeatured: prod.isFeatured,
+                              isBestseller: prod.isBestseller,
+                              isNewArrival: prod.isNewArrival,
+                              isTrending: prod.isTrending,
+                              isSpecialOffer: prod.isSpecialOffer,
+                              isFlashSale: prod.isFlashSale,
+                            });
+                          }}
+                          className="rounded-lg p-1.5 text-gray-500 hover:bg-[#EFF9EE] hover:text-[#024414]"
+                          aria-label="Edit product"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteProduct(prod.id)}
+                          className="rounded-lg p-1.5 text-gray-400 hover:bg-red-50 hover:text-red-600"
+                          aria-label="Delete product"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {tab === 'orders' && (
+              <div className="space-y-3">
+                {orders.map((ord) => (
+                  <div
+                    key={ord.trackingId}
+                    className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-4"
+                  >
+                    <div>
+                      <p className="text-sm font-extrabold text-[#024414] dark:text-[#FACC15] tabular-nums">
+                        {ord.trackingId} — {ord.customerName}
+                      </p>
+                      <p className="text-xs text-gray-500 mt-0.5">
+                        {ord.phone} · {ord.address} · {ord.paymentMethod?.toUpperCase()}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="text-sm font-extrabold text-[#142314] dark:text-white tabular-nums">
+                        {formatCurrency(ord.total, settings.currency)}
+                      </span>
+                      <select
+                        value={ord.statusStep}
+                        onChange={(e) =>
+                          handleUpdateOrderStatus(ord.trackingId, Number(e.target.value))
+                        }
+                        className="rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-1.5 text-xs font-bold"
+                      >
+                        <option value={0}>Order Confirmed</option>
+                        <option value={1}>Herbal Lab Packed</option>
+                        <option value={2}>In Transit</option>
+                        <option value={3}>Delivered</option>
+                      </select>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {tab === 'sections' && (
+              <div className="rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-5 space-y-3">
+                <div className="flex items-center justify-between mb-2">
+                  <p className="text-sm font-extrabold text-[#142314] dark:text-white">
+                    Toggle &amp; Customize Homepage Sections
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleSaveSections}
+                    className="rounded-xl bg-[#024414] px-4 py-2 text-xs font-extrabold text-white"
+                  >
+                    Save Sections
+                  </button>
+                </div>
+                {sectionDrafts.map((sec, idx) => (
+                  <div
+                    key={sec.id}
+                    className="flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 dark:border-[#1E3522] p-3"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={sec.enabled}
+                      onChange={(e) => {
+                        const next = [...sectionDrafts];
+                        next[idx] = { ...sec, enabled: e.target.checked };
+                        setSectionDrafts(next);
+                      }}
+                      className="h-4 w-4 accent-[#024414]"
+                    />
+                    <span className="w-48 text-xs font-bold text-gray-500">{sec.label}</span>
+                    <input
+                      type="text"
+                      value={sec.title}
+                      onChange={(e) => {
+                        const next = [...sectionDrafts];
+                        next[idx] = { ...sec, title: e.target.value };
+                        setSectionDrafts(next);
+                      }}
+                      className="flex-1 rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-1.5 text-xs font-semibold"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => onBackHome(sec.id)}
+                      title="View section on website"
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#EFF9EE] dark:bg-emerald-950 px-3 py-1.5 text-[11px] font-bold text-[#024414] dark:text-[#86EFAC] hover:bg-[#dff4dd] transition-colors"
+                    >
+                      <span>View on Site →</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {tab === 'settings' && (
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                <form
+                  onSubmit={handleSaveSettings}
+                  className="lg:col-span-7 rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-5 space-y-4"
+                >
+                  <h2 className="text-sm font-extrabold text-[#142314] dark:text-white">
+                    Store Configuration
+                  </h2>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-gray-500 mb-1">Store Name</label>
+                      <input
+                        type="text"
+                        value={settingsDraft.storeName}
+                        onChange={(e) =>
+                          setSettingsDraft({ ...settingsDraft, storeName: e.target.value })
+                        }
+                        className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-gray-500 mb-1">Currency</label>
+                      <select
+                        value={settingsDraft.currency}
+                        onChange={(e) =>
+                          setSettingsDraft({
+                            ...settingsDraft,
+                            currency: e.target.value as StoreSettings['currency'],
+                          })
+                        }
+                        className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs font-bold"
+                      >
+                        <option value="PKR">PKR (Rs.)</option>
+                        <option value="USD">USD ($)</option>
+                        <option value="AED">AED</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-gray-500 mb-1">Tax Rate (%)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={30}
+                        step={0.5}
+                        value={settingsDraft.taxRate}
+                        onChange={(e) =>
+                          setSettingsDraft({ ...settingsDraft, taxRate: Number(e.target.value) })
+                        }
+                        className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-gray-500 mb-1">
+                        Free Shipping Over
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={settingsDraft.freeShippingThreshold}
+                        onChange={(e) =>
+                          setSettingsDraft({
+                            ...settingsDraft,
+                            freeShippingThreshold: Number(e.target.value),
+                          })
+                        }
+                        className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-gray-500 mb-1">Standard Fee</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={settingsDraft.standardShippingFee}
+                        onChange={(e) =>
+                          setSettingsDraft({
+                            ...settingsDraft,
+                            standardShippingFee: Number(e.target.value),
+                          })
+                        }
+                        className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-500 mb-1">
+                      Announcement Bar Text
+                    </label>
+                    <input
+                      type="text"
+                      value={settingsDraft.announcementText}
+                      onChange={(e) =>
+                        setSettingsDraft({ ...settingsDraft, announcementText: e.target.value })
+                      }
+                      className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="rounded-xl bg-[#024414] px-5 py-2.5 text-xs font-extrabold text-white"
+                  >
+                    Save Store Settings
+                  </button>
+                </form>
+
+                {/* Coupons Manager */}
+                <div className="lg:col-span-5 rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-5 space-y-4">
+                  <div className="flex items-center gap-2 text-sm font-extrabold text-[#142314] dark:text-white">
+                    <Tag className="h-4 w-4 text-[#024414]" />
+                    Discount Coupons
+                  </div>
+                  <form onSubmit={handleAddCoupon} className="grid grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      required
+                      placeholder="CODE"
+                      value={newCoupon.code}
+                      onChange={(e) => setNewCoupon({ ...newCoupon, code: e.target.value })}
+                      className="rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-2.5 py-2 text-xs uppercase"
+                    />
+                    <select
+                      value={newCoupon.type}
+                      onChange={(e) =>
+                        setNewCoupon({
+                          ...newCoupon,
+                          type: e.target.value as 'percent' | 'flat' | 'freeship',
+                        })
+                      }
+                      className="rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-2 py-2 text-xs"
+                    >
+                      <option value="percent">% Off</option>
+                      <option value="flat">Flat Off</option>
+                      <option value="freeship">Free Ship</option>
+                    </select>
+                    <input
+                      type="number"
+                      min={0}
+                      value={newCoupon.value}
+                      onChange={(e) => setNewCoupon({ ...newCoupon, value: Number(e.target.value) })}
+                      className="rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-2.5 py-2 text-xs"
+                    />
+                    <button
+                      type="submit"
+                      className="col-span-3 rounded-lg bg-[#EFF9EE] py-2 text-xs font-bold text-[#024414]"
+                    >
+                      + Create Coupon
+                    </button>
+                  </form>
+                  <div className="space-y-2">
+                    {coupons.map((c) => (
+                      <div
+                        key={c.code}
+                        className="flex items-center justify-between rounded-lg border border-gray-200 dark:border-[#1E3522] px-3 py-2 text-xs"
+                      >
+                        <span className="font-extrabold text-[#024414] dark:text-[#FACC15]">
+                          {c.code} ({c.type === 'percent' ? `${c.value}%` : c.type === 'flat' ? `Rs. ${c.value}` : 'Free Ship'})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!session?.token) return;
+                            await fetch(`/api/admin/coupons/${c.code}`, {
+                              method: 'DELETE',
+                              headers: { Authorization: `Bearer ${session.token}` },
+                            });
+                            loadAdminOverview();
+                          }}
+                          className="text-red-600 hover:underline font-semibold"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+      </div>
+    </div>
+  );
+};

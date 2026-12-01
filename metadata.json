@@ -1,0 +1,6 @@
+{
+  "name": "Karar Matab",
+  "description": "100% Pure Unani Herbal Care — Herbal formulations, custom wellness baskets, bundle deals, and natural remedies.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
