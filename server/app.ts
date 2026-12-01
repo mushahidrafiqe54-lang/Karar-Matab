@@ -1,4 +1,3 @@
-import 'dotenv/config';
 import crypto from 'node:crypto';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
@@ -11,7 +10,8 @@ import {
   verifySecret,
   isSafeAssetOrHttpUrl,
   type ProductRow,
-} from './db.ts';
+} from './db';
+import { supabaseServer } from './supabase';
 
 seedDatabaseIfEmpty();
 
@@ -24,6 +24,15 @@ app.use((req, res, next) => {
   res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   if (req.method === 'OPTIONS') {
     return res.sendStatus(200);
+  }
+  next();
+});
+
+// Normalize request URL for Vercel Serverless environments
+app.use((req, _res, next) => {
+  const matched = req.headers['x-matched-path'];
+  if (typeof matched === 'string' && matched.length > 0) {
+    req.url = matched;
   }
   next();
 });
@@ -149,7 +158,7 @@ function getExpectedAdminEmail(row?: { admin_email: string }): string {
 const router = express.Router();
 
 // ---------- AUTH ROUTES ----------
-router.post('/auth/register', (req, res) => {
+router.post('/auth/register', async (req, res) => {
   const { name, email, phone, password } = req.body || {};
   if (
     typeof name !== 'string' ||
@@ -165,6 +174,23 @@ router.post('/auth/register', (req, res) => {
   const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(normalizedEmail);
   if (existing) {
     return res.status(409).json({ error: 'An account with this email already exists.' });
+  }
+
+  // Attempt Supabase Auth registration
+  try {
+    await supabaseServer.auth.signUp({
+      email: normalizedEmail,
+      password: password.trim(),
+      options: {
+        data: {
+          name: name.trim(),
+          phone: typeof phone === 'string' ? phone.trim() : '',
+          role: 'customer',
+        },
+      },
+    });
+  } catch (err) {
+    console.warn('[Supabase Auth register notice]', err);
   }
 
   const passwordHash = hashSecret(password);
@@ -194,30 +220,66 @@ router.post('/auth/register', (req, res) => {
   });
 });
 
-router.post('/auth/login', (req, res) => {
+router.post('/auth/login', async (req, res) => {
   const { email, password } = req.body || {};
   if (typeof email !== 'string' || typeof password !== 'string') {
     return res.status(400).json({ error: 'Email and password are required.' });
   }
   const normalizedEmail = email.trim().toLowerCase();
+
+  // Check local database first
   const user = db
     .prepare('SELECT id, name, email, phone, password_hash, role FROM users WHERE email = ?')
     .get(normalizedEmail) as
     | (AuthUser & { password_hash: string })
     | undefined;
 
-  if (!user || !verifySecret(password, user.password_hash)) {
+  let authenticated = false;
+  let userRole: 'customer' | 'admin' = 'customer';
+  let userId = user ? user.id : 1;
+  let userName = user ? user.name : 'Customer';
+  let userPhone = user ? user.phone : '';
+
+  if (user && verifySecret(password, user.password_hash)) {
+    authenticated = true;
+    userRole = user.role === 'admin' ? 'admin' : 'customer';
+  } else {
+    // Attempt Supabase Auth verification
+    try {
+      const supaRes = await supabaseServer.auth.signInWithPassword({
+        email: normalizedEmail,
+        password: password.trim(),
+      });
+      if (supaRes.data?.user) {
+        authenticated = true;
+        const meta = supaRes.data.user.user_metadata || {};
+        userName = meta.name || normalizedEmail.split('@')[0];
+        userPhone = meta.phone || '';
+        userRole = normalizedEmail === 'abdullahwev6@email.com' ? 'admin' : 'customer';
+        
+        if (!user) {
+          const insertRes = db
+            .prepare('INSERT INTO users (name, email, phone, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+            .run(userName, normalizedEmail, userPhone, hashSecret(password), userRole, new Date().toISOString());
+          userId = Number(insertRes.lastInsertRowid);
+        }
+      }
+    } catch {
+      // Supabase verification failed
+    }
+  }
+
+  if (!authenticated) {
     return res.status(401).json({ error: 'Invalid email or password.' });
   }
 
-  const role = user.role === 'admin' ? 'admin' : 'customer';
-  const token = createSession(user.id, role);
+  const token = createSession(userId, userRole);
   res.json({
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    phone: user.phone,
-    role,
+    id: userId,
+    name: userName,
+    email: normalizedEmail,
+    phone: userPhone,
+    role: userRole,
     token,
   });
 });
@@ -594,7 +656,7 @@ router.put('/cart/:sessionKey', (req, res) => {
   res.json({ ok: true });
 });
 
-router.post('/orders', (req, res) => {
+router.post('/orders', async (req, res) => {
   const body = req.body || {};
   const user = resolveSessionUser(req);
   const trackingId = `KM-${Math.floor(10000 + Math.random() * 89999)}`;
@@ -623,6 +685,30 @@ router.post('/orders', (req, res) => {
   const taxAmount = Number(body.taxAmount) || 0;
   const discountAmount = Number(body.discountAmount) || 0;
   const total = Math.max(0, Number(body.total) || subtotal + shippingFee + taxAmount - discountAmount);
+
+  // Sync with Supabase Orders
+  try {
+    await supabaseServer.from('orders').insert({
+      tracking_id: trackingId,
+      customer_name: customerName,
+      email: typeof body.email === 'string' ? body.email.trim() : '',
+      phone,
+      shipping_address: shippingAddress,
+      billing_address: billingAddress,
+      shipping_method: typeof body.shippingMethod === 'string' ? body.shippingMethod : 'standard',
+      payment_method: typeof body.paymentMethod === 'string' ? body.paymentMethod : 'cod',
+      subtotal,
+      shipping_fee: shippingFee,
+      tax_amount: taxAmount,
+      discount_amount: discountAmount,
+      coupon_code: typeof body.couponCode === 'string' ? body.couponCode.trim().toUpperCase() : '',
+      total,
+      items_json: items,
+      status_step: 1,
+    });
+  } catch (err) {
+    console.warn('[Supabase order sync notice]', err);
+  }
 
   db.prepare(`
     INSERT INTO orders (
@@ -681,9 +767,9 @@ router.post('/orders', (req, res) => {
   });
 });
 
-router.get('/orders/track/:trackingId', (req, res) => {
+router.get('/orders/track/:trackingId', async (req, res) => {
   const trackingId = req.params.trackingId.trim().toUpperCase();
-  const row = db.prepare('SELECT * FROM orders WHERE UPPER(tracking_id) = ?').get(trackingId) as
+  let row = db.prepare('SELECT * FROM orders WHERE UPPER(tracking_id) = ?').get(trackingId) as
     | {
         tracking_id: string;
         customer_name: string;
@@ -694,13 +780,37 @@ router.get('/orders/track/:trackingId', (req, res) => {
         created_at: string;
       }
     | undefined;
+
+  if (!row) {
+    try {
+      const { data } = await supabaseServer
+        .from('orders')
+        .select('*')
+        .ilike('tracking_id', trackingId)
+        .single();
+      if (data) {
+        row = {
+          tracking_id: data.tracking_id,
+          customer_name: data.customer_name,
+          shipping_address: data.shipping_address,
+          total: Number(data.total),
+          items_json: typeof data.items_json === 'string' ? data.items_json : JSON.stringify(data.items_json || []),
+          status_step: Number(data.status_step || 1),
+          created_at: data.created_at ? new Date(data.created_at).toLocaleDateString('en-PK', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Recent',
+        };
+      }
+    } catch {
+      // Fallback
+    }
+  }
+
   if (!row) return res.status(404).json({ error: 'Order not found.' });
   res.json({
     trackingId: row.tracking_id,
     customerName: row.customer_name,
     address: row.shipping_address,
     total: row.total,
-    items: JSON.parse(row.items_json || '[]'),
+    items: typeof row.items_json === 'string' ? JSON.parse(row.items_json || '[]') : row.items_json,
     statusStep: row.status_step,
     createdAt: row.created_at,
   });
