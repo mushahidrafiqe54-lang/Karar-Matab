@@ -411,7 +411,16 @@ app.get('/api/storefront', (_req, res) => {
     .prepare('SELECT id, label, title, enabled, sort_order FROM homepage_sections ORDER BY sort_order ASC')
     .all() as Array<{ id: string; label: string; title: string; enabled: number; sort_order: number }>;
 
-  const settingsRow = db.prepare('SELECT * FROM store_settings WHERE id = 1').get() as {
+  const settingsRow = (db.prepare('SELECT * FROM store_settings WHERE id = 1').get() || {
+    store_name: 'Karar Matab',
+    currency: 'PKR',
+    tax_rate: 0,
+    free_shipping_threshold: 2000,
+    standard_shipping_fee: 200,
+    express_shipping_fee: 350,
+    announcement_text: 'Free Delivery Over Rs. 2000 | 100% Pure Unani Herbal Care',
+    flash_sale_ends_at: new Date(Date.now() + 36 * 60 * 60 * 1000).toISOString(),
+  }) as {
     store_name: string;
     currency: string;
     tax_rate: number;

@@ -1,192 +1,250 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import crypto from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
 
-const DATA_DIR = process.env.VERCEL ? '/tmp' : path.resolve(process.cwd(), 'data');
-fs.mkdirSync(DATA_DIR, { recursive: true });
-const DB_PATH = path.join(DATA_DIR, 'karar-matab.db');
+class MemoryStatement {
+  constructor(private db: MemoryDB, private sql: string) {}
 
-export const db = new DatabaseSync(DB_PATH);
-db.exec('PRAGMA journal_mode = WAL;');
-db.exec('PRAGMA foreign_keys = ON;');
+  run(...params: any[]): { lastInsertRowid: number; changes: number } {
+    return this.db.executeRun(this.sql, params);
+  }
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    email TEXT NOT NULL UNIQUE,
-    phone TEXT NOT NULL DEFAULT '',
-    password_hash TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT 'customer',
-    created_at TEXT NOT NULL
-  );
+  get(...params: any[]): any {
+    const rows = this.db.executeAll(this.sql, params);
+    return rows[0] || undefined;
+  }
 
-  CREATE TABLE IF NOT EXISTS sessions (
-    token TEXT PRIMARY KEY,
-    user_id INTEGER NOT NULL,
-    role TEXT NOT NULL,
-    expires_at INTEGER NOT NULL,
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-  );
-
-  CREATE TABLE IF NOT EXISTS admin_config (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    admin_email TEXT NOT NULL DEFAULT 'abdullahwev6@email.com',
-    passcode_hash TEXT NOT NULL DEFAULT '',
-    claimed_at TEXT NOT NULL DEFAULT '',
-    reset_token_hash TEXT NOT NULL DEFAULT '',
-    reset_expires_at INTEGER NOT NULL DEFAULT 0
-  );
-`);
-
-// Safe column migration for pre-existing databases
-const adminCols = (
-  db.prepare('PRAGMA table_info(admin_config)').all() as Array<{ name: string }>
-).map((c) => c.name);
-if (!adminCols.includes('admin_email')) {
-  db.exec("ALTER TABLE admin_config ADD COLUMN admin_email TEXT NOT NULL DEFAULT 'abdullahwev6@email.com';");
-}
-if (!adminCols.includes('reset_token_hash')) {
-  db.exec("ALTER TABLE admin_config ADD COLUMN reset_token_hash TEXT NOT NULL DEFAULT '';");
-}
-if (!adminCols.includes('reset_expires_at')) {
-  db.exec('ALTER TABLE admin_config ADD COLUMN reset_expires_at INTEGER NOT NULL DEFAULT 0;');
+  all(...params: any[]): any[] {
+    return this.db.executeAll(this.sql, params);
+  }
 }
 
-db.exec(`
+class MemoryDB {
+  private tables: Record<string, any[]> = {
+    users: [],
+    sessions: [],
+    admin_config: [],
+    products: [],
+    homepage_sections: [],
+    store_settings: [],
+    coupons: [],
+    addresses: [],
+    orders: [],
+    reviews: [],
+    wishlist: [],
+    carts: [],
+    newsletter: [],
+  };
+  private autoIncrement: Record<string, number> = {
+    users: 1,
+    addresses: 1,
+    orders: 1,
+    reviews: 1,
+  };
 
-  CREATE TABLE IF NOT EXISTS products (
-    id TEXT PRIMARY KEY,
-    title TEXT NOT NULL,
-    subtitle TEXT NOT NULL DEFAULT '',
-    category TEXT NOT NULL,
-    subcategory TEXT NOT NULL DEFAULT '',
-    brand TEXT NOT NULL DEFAULT 'Karar Matab Classical',
-    sku TEXT NOT NULL DEFAULT '',
-    barcode TEXT NOT NULL DEFAULT '',
-    product_type TEXT NOT NULL DEFAULT 'physical',
-    price REAL NOT NULL,
-    original_price REAL,
-    stock INTEGER NOT NULL DEFAULT 25,
-    low_stock_threshold INTEGER NOT NULL DEFAULT 8,
-    rating REAL NOT NULL DEFAULT 4.8,
-    reviews_count INTEGER NOT NULL DEFAULT 0,
-    image TEXT NOT NULL,
-    gallery_json TEXT NOT NULL DEFAULT '[]',
-    video_url TEXT NOT NULL DEFAULT '',
-    cta_label TEXT NOT NULL DEFAULT 'Add to Cart',
-    description TEXT NOT NULL DEFAULT '',
-    short_description TEXT NOT NULL DEFAULT '',
-    ingredients TEXT NOT NULL DEFAULT '',
-    specifications_json TEXT NOT NULL DEFAULT '[]',
-    sizes_json TEXT NOT NULL DEFAULT '["Regular Family Bundle","Large Value Bundle"]',
-    colors_json TEXT NOT NULL DEFAULT '["Natural Botanical","Classical Glass Jar"]',
-    related_ids_json TEXT NOT NULL DEFAULT '[]',
-    is_featured INTEGER NOT NULL DEFAULT 0,
-    is_bestseller INTEGER NOT NULL DEFAULT 0,
-    is_new_arrival INTEGER NOT NULL DEFAULT 0,
-    is_trending INTEGER NOT NULL DEFAULT 0,
-    is_special_offer INTEGER NOT NULL DEFAULT 0,
-    is_flash_sale INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL
-  );
+  exec(sql: string) {
+    if (sql.includes('BEGIN') || sql.includes('COMMIT') || sql.includes('ROLLBACK') || sql.includes('PRAGMA')) {
+      return;
+    }
+    const createMatch = sql.match(/CREATE TABLE IF NOT EXISTS\s+(\w+)/i);
+    if (createMatch) {
+      const tableName = createMatch[1].toLowerCase();
+      if (!this.tables[tableName]) {
+        this.tables[tableName] = [];
+      }
+    }
+  }
 
-  CREATE TABLE IF NOT EXISTS homepage_sections (
-    id TEXT PRIMARY KEY,
-    label TEXT NOT NULL,
-    title TEXT NOT NULL,
-    enabled INTEGER NOT NULL DEFAULT 1,
-    sort_order INTEGER NOT NULL DEFAULT 0
-  );
+  prepare(sql: string): MemoryStatement {
+    return new MemoryStatement(this, sql.trim());
+  }
 
-  CREATE TABLE IF NOT EXISTS store_settings (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    store_name TEXT NOT NULL DEFAULT 'Karar Matab',
-    currency TEXT NOT NULL DEFAULT 'PKR',
-    tax_rate REAL NOT NULL DEFAULT 0,
-    free_shipping_threshold REAL NOT NULL DEFAULT 2000,
-    standard_shipping_fee REAL NOT NULL DEFAULT 200,
-    express_shipping_fee REAL NOT NULL DEFAULT 350,
-    announcement_text TEXT NOT NULL DEFAULT 'Free Delivery Over Rs. 2000 | 100% Pure Unani Herbal Care',
-    flash_sale_ends_at TEXT NOT NULL
-  );
+  executeRun(sql: string, params: any[]): { lastInsertRowid: number; changes: number } {
+    const upper = sql.toUpperCase();
+    if (upper.startsWith('INSERT')) {
+      const match = sql.match(/INSERT\s+(?:OR\s+\w+\s+)?INTO\s+(\w+)\s*\(([^)]+)\)/i);
+      if (match) {
+        const tableName = match[1].toLowerCase();
+        const cols = match[2].split(',').map((c) => c.trim().toLowerCase());
+        const row: any = {};
+        cols.forEach((col, idx) => {
+          row[col] = params[idx];
+        });
+        if (!this.tables[tableName]) this.tables[tableName] = [];
 
-  CREATE TABLE IF NOT EXISTS coupons (
-    code TEXT PRIMARY KEY,
-    type TEXT NOT NULL,
-    value REAL NOT NULL,
-    active INTEGER NOT NULL DEFAULT 1
-  );
+        let newId = 1;
+        if (['users', 'addresses', 'orders', 'reviews'].includes(tableName)) {
+          newId = this.autoIncrement[tableName]++;
+          row.id = newId;
+        }
+        this.tables[tableName].push(row);
+        return { lastInsertRowid: newId, changes: 1 };
+      }
+    } else if (upper.startsWith('UPDATE')) {
+      const match = sql.match(/UPDATE\s+(\w+)\s+SET\s+(.*?)(?:\s+WHERE\s+(.*))?$/is);
+      if (match) {
+        const tableName = match[1].toLowerCase();
+        const setClause = match[2];
+        const whereClause = match[3];
+        const table = this.tables[tableName] || [];
+        let changes = 0;
 
-  CREATE TABLE IF NOT EXISTS addresses (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    label TEXT NOT NULL DEFAULT 'Home',
-    full_name TEXT NOT NULL,
-    phone TEXT NOT NULL,
-    email TEXT NOT NULL DEFAULT '',
-    address_line1 TEXT NOT NULL,
-    address_line2 TEXT NOT NULL DEFAULT '',
-    city TEXT NOT NULL,
-    province TEXT NOT NULL DEFAULT 'Punjab',
-    postal_code TEXT NOT NULL DEFAULT '',
-    country TEXT NOT NULL DEFAULT 'Pakistan',
-    is_default INTEGER NOT NULL DEFAULT 0,
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-  );
+        const setAssignments = setClause.split(',').map((s) => s.trim());
+        const setCols: { col: string; op?: string; val?: any }[] = [];
+        let paramIdx = 0;
+        for (const sa of setAssignments) {
+          const parts = sa.split('=');
+          const col = parts[0].trim().toLowerCase();
+          const expr = parts[1] ? parts[1].trim() : '';
+          if (expr === '?') {
+            setCols.push({ col, val: params[paramIdx++] });
+          } else if (expr.includes('+ ?')) {
+            setCols.push({ col, op: '+', val: params[paramIdx++] });
+          } else if (expr.includes('- ?')) {
+            setCols.push({ col, op: '-', val: params[paramIdx++] });
+          } else {
+            setCols.push({ col, val: expr });
+          }
+        }
 
-  CREATE TABLE IF NOT EXISTS orders (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    tracking_id TEXT NOT NULL UNIQUE,
-    user_id INTEGER,
-    customer_name TEXT NOT NULL,
-    email TEXT NOT NULL DEFAULT '',
-    phone TEXT NOT NULL,
-    shipping_address TEXT NOT NULL,
-    billing_address TEXT NOT NULL,
-    shipping_method TEXT NOT NULL DEFAULT 'standard',
-    payment_method TEXT NOT NULL DEFAULT 'cod',
-    subtotal REAL NOT NULL,
-    shipping_fee REAL NOT NULL,
-    tax_amount REAL NOT NULL DEFAULT 0,
-    discount_amount REAL NOT NULL DEFAULT 0,
-    coupon_code TEXT NOT NULL DEFAULT '',
-    total REAL NOT NULL,
-    items_json TEXT NOT NULL,
-    status_step INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL
-  );
+        for (const row of table) {
+          let matchWhere = true;
+          if (whereClause) {
+            if (whereClause.includes('id = ?')) {
+              const targetId = params[params.length - 1];
+              matchWhere = row.id === targetId;
+            } else if (whereClause.includes('tracking_id = ?')) {
+              const targetId = params[params.length - 1];
+              matchWhere = row.tracking_id === targetId;
+            } else if (whereClause.includes('email = ?')) {
+              const targetEmail = params[params.length - 1];
+              matchWhere = row.email === targetEmail;
+            }
+          }
+          if (matchWhere) {
+            for (const sc of setCols) {
+              if (sc.op === '+') {
+                row[sc.col] = (row[sc.col] || 0) + Number(sc.val);
+              } else if (sc.op === '-') {
+                row[sc.col] = Math.max(0, (row[sc.col] || 0) - Number(sc.val));
+              } else {
+                row[sc.col] = sc.val;
+              }
+            }
+            changes++;
+          }
+        }
+        return { lastInsertRowid: 0, changes };
+      }
+    } else if (upper.startsWith('DELETE')) {
+      const match = sql.match(/DELETE\s+FROM\s+(\w+)(?:\s+WHERE\s+(.*))?/is);
+      if (match) {
+        const tableName = match[1].toLowerCase();
+        const whereClause = match[2];
+        const table = this.tables[tableName] || [];
+        const initialLen = table.length;
+        if (!whereClause) {
+          this.tables[tableName] = [];
+          return { lastInsertRowid: 0, changes: initialLen };
+        }
+        this.tables[tableName] = table.filter((row: any) => {
+          if (whereClause.includes('token = ?')) return row.token !== params[0];
+          if (whereClause.includes('user_id = ? AND product_id = ?')) return !(row.user_id === params[0] && row.product_id === params[1]);
+          if (whereClause.includes('id = ?')) return row.id !== params[0];
+          if (whereClause.includes('code = ?')) return row.code !== params[0];
+          return true;
+        });
+        return { lastInsertRowid: 0, changes: initialLen - this.tables[tableName].length };
+      }
+    }
+    return { lastInsertRowid: 1, changes: 1 };
+  }
 
-  CREATE TABLE IF NOT EXISTS reviews (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    product_id TEXT NOT NULL,
-    user_name TEXT NOT NULL,
-    rating INTEGER NOT NULL,
-    comment TEXT NOT NULL,
-    verified INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL
-  );
+  executeAll(sql: string, params: any[]): any[] {
+    const upper = sql.toUpperCase();
+    const fromMatch = sql.match(/FROM\s+(\w+)/i);
+    if (!fromMatch) return [];
+    const tableName = fromMatch[1].toLowerCase();
+    let rows = [...(this.tables[tableName] || [])];
 
-  CREATE TABLE IF NOT EXISTS wishlist (
-    user_id INTEGER NOT NULL,
-    product_id TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    PRIMARY KEY (user_id, product_id),
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-  );
+    if (upper.includes('JOIN PRODUCTS')) {
+      rows = rows.map((r) => {
+        const p = (this.tables['products'] || []).find((prod: any) => prod.id === r.product_id);
+        return {
+          ...r,
+          product_title: p ? p.title : null,
+        };
+      });
+    } else if (upper.includes('JOIN USERS')) {
+      rows = rows.map((r) => {
+        const u = (this.tables['users'] || []).find((usr: any) => usr.id === r.user_id);
+        return {
+          ...r,
+          user_name: u ? u.name : '',
+          email: u ? u.email : '',
+          phone: u ? u.phone : '',
+          role: u ? u.role : '',
+        };
+      });
+    }
 
-  CREATE TABLE IF NOT EXISTS carts (
-    session_key TEXT PRIMARY KEY,
-    items_json TEXT NOT NULL DEFAULT '[]',
-    updated_at TEXT NOT NULL
-  );
+    if (upper.includes('WHERE')) {
+      if (upper.includes('EMAIL = ?')) {
+        const val = params[0];
+        rows = rows.filter((r) => r.email === val);
+      } else if (upper.includes('TOKEN = ?')) {
+        const val = params[0];
+        rows = rows.filter((r) => r.token === val);
+      } else if (upper.includes('ID = 1') || upper.includes('ID = ?')) {
+        if (upper.includes('ID = ?')) {
+          const val = params[0];
+          rows = rows.filter((r) => r.id === val || r.code === val);
+        } else {
+          rows = rows.filter((r) => r.id === 1);
+        }
+      } else if (upper.includes('USER_ID = ?')) {
+        const val = params[0];
+        rows = rows.filter((r) => r.user_id === val);
+      } else if (upper.includes('TRACKING_ID = ?') || upper.includes('UPPER(TRACKING_ID) = ?')) {
+        const val = String(params[0]).toUpperCase();
+        rows = rows.filter((r) => String(r.tracking_id).toUpperCase() === val);
+      } else if (upper.includes('ACTIVE = 1')) {
+        rows = rows.filter((r) => r.active === 1);
+      } else if (upper.includes('CODE = ?')) {
+        const val = params[0];
+        rows = rows.filter((r) => r.code === val);
+      }
+    }
 
-  CREATE TABLE IF NOT EXISTS newsletter (
-    email TEXT PRIMARY KEY,
-    created_at TEXT NOT NULL
-  );
-`);
+    if (upper.includes('ORDER BY')) {
+      if (upper.includes('SORT_ORDER ASC')) {
+        rows.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+      } else if (upper.includes('STOCK ASC')) {
+        rows.sort((a, b) => (a.stock || 0) - (b.stock || 0));
+      } else if (upper.includes('ID DESC') || upper.includes('ROWID DESC')) {
+        rows.reverse();
+      }
+    }
+
+    if (upper.includes('LIMIT')) {
+      const match = sql.match(/LIMIT\s+(\d+)/i);
+      if (match) {
+        const limit = Number(match[1]);
+        rows = rows.slice(0, limit);
+      }
+    }
+
+    if (upper.includes('COUNT(*)')) {
+      return [{ c: rows.length }];
+    }
+    if (upper.includes('AVG(RATING)')) {
+      const sum = rows.reduce((acc, r) => acc + (r.rating || 0), 0);
+      return [{ avgR: rows.length > 0 ? sum / rows.length : 0, cnt: rows.length }];
+    }
+
+    return rows;
+  }
+}
+
+export const db = new MemoryDB();
 
 export function hashSecret(secret: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -257,7 +315,7 @@ export interface ProductRow {
 export function serializeProduct(row: ProductRow) {
   const parseList = (raw: string, fallback: string[]) => {
     try {
-      const parsed = JSON.parse(raw);
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
       return Array.isArray(parsed) ? parsed : fallback;
     } catch {
       return fallback;
@@ -376,7 +434,6 @@ export function seedDatabaseIfEmpty() {
     `);
 
     const seedProducts = [
-      // Bestsellers
       {
         id: 'best-1',
         title: 'Cough & Throat Care Herbs',
@@ -509,7 +566,6 @@ export function seedDatabaseIfEmpty() {
         ingredients: 'Giloy, Amla, Tulsi, Ginger, Kashmiri Saffron',
         isFeatured: 1, isBestseller: 1, isNewArrival: 0, isTrending: 1, isSpecialOffer: 1, isFlashSale: 1,
       },
-      // Super Deals / Flash Sale
       {
         id: 'super-1',
         title: 'Joshanda Herbal Syrup',
@@ -576,7 +632,6 @@ export function seedDatabaseIfEmpty() {
         ingredients: 'Turmeric Curcumin, Kashmiri Saffron, Suranjan Shirin',
         isFeatured: 0, isBestseller: 0, isNewArrival: 1, isTrending: 0, isSpecialOffer: 1, isFlashSale: 1,
       },
-      // Bundle Deals
       {
         id: 'bundle-1',
         title: 'Immunity & Digestion Trio Pack',
@@ -643,7 +698,6 @@ export function seedDatabaseIfEmpty() {
         ingredients: 'Mulethi, Banafsha, Ajwain, Cardamom, Pure Ghee',
         isFeatured: 0, isBestseller: 0, isNewArrival: 0, isTrending: 0, isSpecialOffer: 1, isFlashSale: 0,
       },
-      // Buy 5 items
       {
         id: 'buy5-1',
         title: 'Majoon-e-Shabab Pack',
@@ -732,7 +786,6 @@ export function seedDatabaseIfEmpty() {
         ingredients: 'Aloe Vera Pulp, Desi Ghee, Whole Wheat, Nutmeg',
         isFeatured: 0, isBestseller: 0, isNewArrival: 1, isTrending: 0, isSpecialOffer: 0, isFlashSale: 0,
       },
-      // Buy Again items
       {
         id: 'buyagain-1',
         title: 'Aloe & Honey Elixir Duo',
