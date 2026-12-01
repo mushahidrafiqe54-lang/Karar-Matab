@@ -38,7 +38,7 @@ interface CheckoutPageProps {
   onOrderCreated: (order: OrderRecord) => void;
   onClearCart: () => void;
   onBackHome: () => void;
-  onOpenTrackModal: () => void;
+  onOpenTrackModal: (trackingId?: string) => void;
 }
 
 const DEFAULT_COUPONS: CouponRecord[] = [
@@ -255,7 +255,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
             <div className="mt-6 flex flex-wrap justify-center gap-3">
               <button
                 type="button"
-                onClick={onOpenTrackModal}
+                onClick={() => onOpenTrackModal(placedOrder.trackingId)}
                 className="btn-sheen inline-flex items-center gap-1.5 rounded-xl bg-[#024414] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#055a1c]"
               >
                 <PackageCheck className="h-4 w-4 text-[#FACC15]" />
@@ -327,7 +327,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
 
               <button
                 type="button"
-                onClick={onOpenTrackModal}
+                onClick={() => onOpenTrackModal()}
                 className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-1 text-xs font-bold text-[#024414] hover:border-[#024414] hover:bg-[#F7FAF7] transition-colors"
               >
                 <PackageCheck className="h-3.5 w-3.5 text-[#0AA725]" />

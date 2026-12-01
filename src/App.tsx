@@ -78,6 +78,7 @@ import {
   StaggerItem,
   FloatingBotanicalBackdrop,
 } from './components/MotionPrimitives';
+import { supabase, supabaseFetchStorefront } from './lib/supabase';
 
 const DEFAULT_PRODUCTS: StoreProduct[] = ALL_PRODUCTS.map((p, idx) => ({
   id: p.id,
@@ -261,6 +262,11 @@ export default function App() {
   const [savedProducts, setSavedProducts] = useState<(ProductItem | StoreProduct)[]>([]);
   const [recentlyViewedIds, setRecentlyViewedIds] = useState<string[]>([]);
   const [trackOpen, setTrackOpen] = useState(false);
+  const [trackTargetId, setTrackTargetId] = useState<string | null>(null);
+  const openTrackModal = (trackingId?: string) => {
+    setTrackTargetId(trackingId ? trackingId.trim().toUpperCase() : null);
+    setTrackOpen(true);
+  };
   const [activeBasket, setActiveBasket] = useState<BasketItem | null>(null);
   const [quickViewProduct, setQuickViewProduct] = useState<ProductItem | StoreProduct | null>(null);
   const [categoriesMenuOpen, setCategoriesMenuOpen] = useState(false);
@@ -297,26 +303,37 @@ export default function App() {
 
   const fetchStorefront = useCallback(async () => {
     try {
-      const resp = await fetch('/api/storefront');
-      if (!resp.ok) return;
-      const data = await resp.json();
-      if (Array.isArray(data.products) && data.products.length > 0) {
-        setProducts(data.products);
-      }
-      if (Array.isArray(data.sections) && data.sections.length > 0) {
-        setSections(data.sections);
-      }
-      if (data.settings) {
-        setSettings(data.settings);
-      }
-      if (Array.isArray(data.coupons)) {
-        setCoupons(data.coupons);
-      }
-      if (Array.isArray(data.reviews)) {
-        setReviews(data.reviews);
+      const resp = await fetch('/api/storefront', { cache: 'no-store' });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (Array.isArray(data.products) && data.products.length > 0) {
+          setProducts(data.products);
+        }
+        if (Array.isArray(data.sections) && data.sections.length > 0) {
+          setSections(data.sections);
+        }
+        if (data.settings) {
+          setSettings(data.settings);
+        }
+        if (Array.isArray(data.coupons)) {
+          setCoupons(data.coupons);
+        }
+        if (Array.isArray(data.reviews)) {
+          setReviews(data.reviews);
+        }
+        return;
       }
     } catch {
-      // keep fallback catalog if backend unreachable
+      // Fallback to direct Supabase query below
+    }
+
+    const supaData = await supabaseFetchStorefront();
+    if (supaData) {
+      if (supaData.products.length > 0) setProducts(supaData.products);
+      if (supaData.sections.length > 0) setSections(supaData.sections);
+      if (supaData.settings) setSettings(supaData.settings);
+      setCoupons(supaData.coupons);
+      setReviews(supaData.reviews);
     }
   }, []);
 
@@ -331,6 +348,27 @@ export default function App() {
       })
       .catch(() => {})
       .finally(() => setCartHydrated(true));
+
+    // Refresh storefront when user returns to browser tab
+    const onFocus = () => {
+      fetchStorefront();
+    };
+    window.addEventListener('focus', onFocus);
+
+    // Subscribe to live Supabase database changes from Admin Dashboard
+    const channel = supabase
+      .channel('karar-matab-storefront-live')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, () => fetchStorefront())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'homepage_sections' }, () => fetchStorefront())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'store_settings' }, () => fetchStorefront())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'coupons' }, () => fetchStorefront())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'reviews' }, () => fetchStorefront())
+      .subscribe();
+
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      supabase.removeChannel(channel);
+    };
   }, [fetchStorefront, cartSessionKey]);
 
   useEffect(() => {
@@ -401,6 +439,7 @@ export default function App() {
   };
 
   const navigateBackHomeWithSection = (sectionId?: string) => {
+    fetchStorefront();
     navigate({ type: 'home' });
     if (sectionId) {
       window.setTimeout(() => {
@@ -544,7 +583,7 @@ export default function App() {
     }
     if (q.includes('checkout') || q.includes('pay') || q.includes('order') || q.includes('track')) {
       if (q.includes('track')) {
-        setTrackOpen(true);
+        openTrackModal();
       } else {
         navigate({ type: 'checkout' });
       }
@@ -1025,8 +1064,8 @@ export default function App() {
               type="button"
               whileHover={{ y: -1.5, scale: 1.02 }}
               whileTap={{ scale: 0.97 }}
-              onClick={() => navigate({ type: 'checkout' })}
-              className="btn-sheen rounded-md bg-[#0AA725] px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-[13px] font-bold text-white shadow-sm hover:bg-[#098e20] transition-colors whitespace-nowrap shrink-0"
+              onClick={() => openTrackModal()}
+              className="btn-sheen rounded-md bg-[#0AA725] px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-[13px] font-bold text-white shadow-sm hover:bg-[#098e20] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {t.trackPackage}
             </motion.button>
@@ -1356,7 +1395,7 @@ export default function App() {
             onBackHome={() => navigate({ type: 'home' })}
             onQuickView={(prod) => openQuickView(prod)}
             onAddToCart={(prod, openCart) => addToCart(prod, openCart)}
-            onOpenTrackModal={() => setTrackOpen(true)}
+            onOpenTrackModal={(tid?: string) => openTrackModal(tid)}
             onAddressesUpdated={(addrs) => setSavedAddresses(addrs)}
           />
         </motion.div>
@@ -1402,7 +1441,7 @@ export default function App() {
             onOrderCreated={(order) => setOrders((prev) => [order, ...prev])}
             onClearCart={() => setCart([])}
             onBackHome={() => navigate({ type: 'home' })}
-            onOpenTrackModal={() => setTrackOpen(true)}
+            onOpenTrackModal={(tid?: string) => openTrackModal(tid)}
           />
         </motion.div>
       ) : route.type !== 'home' ? (
@@ -1586,11 +1625,11 @@ export default function App() {
                   referrerPolicy="no-referrer"
                   className="absolute inset-0 h-full w-full object-cover object-center scale-[1.04]"
                   style={{
-                    filter: 'blur(12px)',
+                    filter: 'blur(14px)',
                     maskImage:
-                      'linear-gradient(to right, transparent 0%, rgba(0,0,0,0.45) 14%, rgba(0,0,0,0.9) 28%, transparent 54%)',
+                      'linear-gradient(to right, transparent 0%, rgba(0,0,0,0.35) 18%, rgba(0,0,0,0.85) 34%, transparent 60%)',
                     WebkitMaskImage:
-                      'linear-gradient(to right, transparent 0%, rgba(0,0,0,0.45) 14%, rgba(0,0,0,0.9) 28%, transparent 54%)',
+                      'linear-gradient(to right, transparent 0%, rgba(0,0,0,0.35) 18%, rgba(0,0,0,0.85) 34%, transparent 60%)',
                   }}
                 />
 
@@ -1602,22 +1641,13 @@ export default function App() {
                   className="absolute inset-0 h-full w-full object-cover object-center"
                   style={{
                     maskImage:
-                      'linear-gradient(to right, transparent 0%, transparent 10%, rgba(0,0,0,0.28) 20%, rgba(0,0,0,0.78) 31%, black 42%, black 96%, transparent 100%)',
+                      'linear-gradient(to right, transparent 0%, transparent 12%, rgba(0,0,0,0.28) 24%, rgba(0,0,0,0.78) 36%, black 48%, black 95%, transparent 100%)',
                     WebkitMaskImage:
-                      'linear-gradient(to right, transparent 0%, transparent 10%, rgba(0,0,0,0.28) 20%, rgba(0,0,0,0.78) 31%, black 42%, black 96%, transparent 100%)',
+                      'linear-gradient(to right, transparent 0%, transparent 12%, rgba(0,0,0,0.28) 24%, rgba(0,0,0,0.78) 36%, black 48%, black 95%, transparent 100%)',
                   }}
                 />
               </motion.div>
             </AnimatePresence>
-
-            {/* Atmospheric green feather gradient ensuring zero hard edge behind badge */}
-            <div
-              className="absolute inset-y-0 left-0 w-[34%]"
-              style={{
-                background:
-                  'linear-gradient(to right, #074D18 0%, rgba(7,77,24,0.78) 38%, rgba(7,77,24,0) 100%)',
-              }}
-            />
           </div>
 
           {/* Right Arrow */}
@@ -2094,7 +2124,7 @@ export default function App() {
               <StaggerItem>
                 <button
                   type="button"
-                  onClick={() => setTrackOpen(true)}
+                  onClick={() => openTrackModal()}
                   className="group flex w-full items-center justify-center gap-2.5 rounded-xl px-3 py-2 text-left text-white transition-all duration-200 hover:-translate-y-0.5 hover:bg-white/10 hover:ring-1 hover:ring-[#C9E828]/45 hover:shadow-md cursor-pointer"
                 >
                   <Banknote className="h-8 w-8 shrink-0 text-[#C9E828] stroke-[1.75] transition-all duration-200 group-hover:scale-110 group-hover:text-[#FACC15]" />
@@ -2707,7 +2737,7 @@ export default function App() {
               <li>
                 <button
                   type="button"
-                  onClick={() => setTrackOpen(true)}
+                  onClick={() => openTrackModal()}
                   className="hover:text-[#FCE014]"
                 >
                   Track Order
@@ -2827,7 +2857,7 @@ export default function App() {
           );
           setSavedProducts((prev) => prev.filter((p) => p.id !== prod.id));
         }}
-        onOpenTrackOrder={() => setTrackOpen(true)}
+        onOpenTrackOrder={() => openTrackModal()}
         onProceedToCheckout={() => {
           setCartOpen(false);
           navigate({ type: 'checkout' });
@@ -2837,6 +2867,7 @@ export default function App() {
         isOpen={trackOpen}
         onClose={() => setTrackOpen(false)}
         orders={orders}
+        initialTrackingId={trackTargetId}
       />
       <BasketBuilderModal
         basket={activeBasket}

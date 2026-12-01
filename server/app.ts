@@ -11,7 +11,14 @@ import {
   isSafeAssetOrHttpUrl,
   type ProductRow,
 } from './db';
-import { supabaseServer } from './supabase';
+import {
+  supabaseServer,
+  supabaseAdmin,
+  getSupabaseForRequest,
+  getValidSupabaseAdmin,
+  checkSupabaseAdminHealth,
+  supabaseAnonKey,
+} from './supabase';
 
 seedDatabaseIfEmpty();
 
@@ -47,6 +54,9 @@ app.use((req, res, next) => {
 
 interface AuthUser {
   id: number;
+  supaId?: string;
+  supaToken?: string;
+  supaRefreshToken?: string;
   name: string;
   email: string;
   phone: string;
@@ -55,6 +65,49 @@ interface AuthUser {
 
 interface AuthenticatedRequest extends Request {
   user?: AuthUser;
+}
+
+const TOKEN_SECRET =
+  process.env.SESSION_SECRET?.trim() ||
+  process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+  crypto.createHash('sha256').update(`${supabaseAnonKey}:karar-matab-stateless-session`).digest('hex');
+
+function signSessionPayload(payload: AuthUser & { exp: number }): string {
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', TOKEN_SECRET).update(encoded).digest('base64url');
+  return `km.${encoded}.${sig}`;
+}
+
+function verifySignedPayload(token: string): (AuthUser & { exp: number }) | null {
+  if (!token.startsWith('km.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [, encoded, sig] = parts;
+  const expectedSig = crypto.createHmac('sha256', TOKEN_SECRET).update(encoded).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as AuthUser & { exp: number };
+    if (!parsed || typeof parsed.exp !== 'number' || Date.now() > parsed.exp) {
+      return null;
+    }
+    return {
+      id: Number(parsed.id) || 1,
+      supaId: parsed.supaId,
+      supaToken: parsed.supaToken,
+      supaRefreshToken: parsed.supaRefreshToken,
+      name: String(parsed.name || ''),
+      email: String(parsed.email || ''),
+      phone: String(parsed.phone || ''),
+      role: parsed.role === 'admin' ? 'admin' : 'customer',
+      exp: parsed.exp,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function getBearerToken(req: Request): string | null {
@@ -66,6 +119,14 @@ function getBearerToken(req: Request): string | null {
 function resolveSessionUser(req: Request): AuthUser | null {
   const token = getBearerToken(req);
   if (!token) return null;
+
+  // 1. Stateless HMAC-signed token (works across all Vercel serverless instances)
+  const signed = verifySignedPayload(token);
+  if (signed) {
+    return signed;
+  }
+
+  // 2. Fallback to local session table
   const row = db
     .prepare(
       `SELECT u.id, u.name, u.email, u.phone, u.role, s.expires_at
@@ -89,17 +150,129 @@ function resolveSessionUser(req: Request): AuthUser | null {
   };
 }
 
-function createSession(userId: number, role: 'customer' | 'admin', rememberMe = false): string {
-  const token = crypto.randomBytes(32).toString('hex');
+function createSession(
+  user: {
+    id: number;
+    name: string;
+    email: string;
+    phone: string;
+    role: 'customer' | 'admin';
+    supaId?: string;
+    supaToken?: string;
+    supaRefreshToken?: string;
+  },
+  rememberMe = false
+): string {
   const ttlMs = rememberMe ? 14 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
   const expiresAt = Date.now() + ttlMs;
-  db.prepare('INSERT INTO sessions (token, user_id, role, expires_at) VALUES (?, ?, ?, ?)').run(
-    token,
-    userId,
-    role,
-    expiresAt
-  );
+  const token = signSessionPayload({
+    id: user.id,
+    supaId: user.supaId,
+    supaToken: user.supaToken,
+    supaRefreshToken: user.supaRefreshToken,
+    name: user.name,
+    email: user.email,
+    phone: user.phone,
+    role: user.role,
+    exp: expiresAt,
+  });
+
+  // Also record locally when possible
+  try {
+    db.prepare('INSERT INTO sessions (token, user_id, role, expires_at) VALUES (?, ?, ?, ?)').run(
+      token,
+      user.id,
+      user.role,
+      expiresAt
+    );
+  } catch {
+    // ignore
+  }
   return token;
+}
+
+function decodeJwtExpMs(jwtToken?: string): number | null {
+  if (!jwtToken) return null;
+  const parts = jwtToken.split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+    return typeof payload?.exp === 'number' ? payload.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+async function getActiveSupabaseForUser(user?: AuthUser) {
+  let token = user?.supaToken;
+  const expMs = decodeJwtExpMs(token);
+  const needsRefresh = Boolean(user?.supaRefreshToken && (!token || (expMs !== null && Date.now() > expMs - 60_000)));
+  if (needsRefresh && user?.supaRefreshToken) {
+    try {
+      const refreshed = await supabaseServer.auth.refreshSession({ refresh_token: user.supaRefreshToken });
+      if (refreshed.data?.session?.access_token) {
+        token = refreshed.data.session.access_token;
+        user.supaToken = token;
+        if (refreshed.data.session.refresh_token) {
+          user.supaRefreshToken = refreshed.data.session.refresh_token;
+        }
+      }
+    } catch {
+      // keep existing token if refresh fails
+    }
+  }
+
+  const validAdmin = await getValidSupabaseAdmin();
+  if (validAdmin) {
+    return { client: validAdmin, hasAuthContext: true };
+  }
+
+  return { client: getSupabaseForRequest(token), hasAuthContext: Boolean(token) };
+}
+
+function normalizeAssetPath(raw: unknown, fallback = ''): string {
+  if (typeof raw !== 'string') return fallback;
+  let val = raw.trim();
+  if (!val) return fallback;
+  if (val.startsWith('assets/')) {
+    val = `/${val}`;
+  }
+  return isSafeAssetOrHttpUrl(val) ? val : fallback;
+}
+
+function toFiniteNumber(val: unknown, fallback: number): number {
+  const n = Number(val);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function formatSupabaseWriteError(action: string, error: { message?: string; code?: string }): { status: number; error: string } {
+  const msg = String(error?.message || 'Unknown database error');
+  const lower = msg.toLowerCase();
+  if (lower.includes('jwt expired') || lower.includes('invalid jwt') || error?.code === 'PGRST301') {
+    return {
+      status: 401,
+      error: 'Your admin session expired. Please sign out and sign in again.',
+    };
+  }
+  if (lower.includes('row-level security') || error?.code === '42501') {
+    return {
+      status: 403,
+      error: `Supabase permission denied (${msg}). Ensure your admin email has role = 'admin' in public.users (run supabase-schema.sql in Supabase SQL Editor) or set SUPABASE_SERVICE_ROLE_KEY.`,
+    };
+  }
+  return {
+    status: 400,
+    error: `${action}: ${msg}`,
+  };
+}
+
+async function getMissingSupabaseAuthError(userEmail?: string): Promise<string> {
+  const health = await checkSupabaseAdminHealth();
+  const targetEmail = userEmail || DEFAULT_ADMIN_EMAIL;
+  if (supabaseAdmin && !health.ok) {
+    return `Supabase write access failed because SUPABASE_SERVICE_ROLE_KEY in Settings > Secrets is invalid (${health.error || 'Invalid API key'}). Replace it with the valid Secret / service_role key from Supabase Dashboard → Project Settings → API, OR create & Auto-Confirm ${targetEmail} in Supabase Auth → Users, run supabase-schema.sql, and sign in again.`;
+  }
+  return `Supabase write access is not authorized yet. Add a valid SUPABASE_SERVICE_ROLE_KEY in Settings > Secrets, OR create & Auto-Confirm ${targetEmail} in Supabase Auth → Users, run supabase-schema.sql, and sign in again.`;
 }
 
 function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
@@ -155,6 +328,75 @@ function getExpectedAdminEmail(row?: { admin_email: string }): string {
   return DEFAULT_ADMIN_EMAIL;
 }
 
+function isAuthorizedAdminEmail(email: string, row?: { admin_email: string }): boolean {
+  const expected = getExpectedAdminEmail(row);
+  if (email === expected) return true;
+  if (
+    (expected === 'abdullahwev6@email.com' || expected === 'abdullahwev6@gmail.com') &&
+    (email === 'abdullahwev6@email.com' || email === 'abdullahwev6@gmail.com')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function serializeSupabaseProduct(row: Record<string, any>) {
+  const parseList = (raw: unknown, fallback: string[]): string[] => {
+    if (Array.isArray(raw)) return raw.map(String);
+    if (typeof raw === 'string') {
+      try {
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed.map(String) : fallback;
+      } catch {
+        return fallback;
+      }
+    }
+    return fallback;
+  };
+
+  const image = String(row.image || '/assets/extracted/best_1.png');
+  const gallery = parseList(row.gallery_json, []);
+
+  return {
+    id: String(row.id),
+    title: String(row.title || ''),
+    subtitle: row.subtitle ? String(row.subtitle) : undefined,
+    category: String(row.category || 'herbs'),
+    subcategory: String(row.subcategory || 'Unani Remedies'),
+    brand: String(row.brand || 'Karar Matab Classical'),
+    sku: String(row.sku || ''),
+    barcode: String(row.barcode || ''),
+    productType: String(row.product_type || 'physical'),
+    price: Number(row.price ?? 0),
+    originalPrice: row.original_price != null ? Number(row.original_price) : undefined,
+    stock: Number(row.stock ?? 0),
+    lowStockThreshold: Number(row.low_stock_threshold ?? 8),
+    rating: Number(row.rating ?? 4.8),
+    reviews: Number(row.reviews_count ?? 0),
+    image,
+    gallery: gallery.length > 0 ? gallery : [image],
+    videoUrl: row.video_url ? String(row.video_url) : undefined,
+    ctaLabel: (row.cta_label === 'Buy Now' ? 'Buy Now' : 'Add to Cart') as 'Add to Cart' | 'Buy Now',
+    description: String(row.description || ''),
+    shortDescription: String(row.short_description || ''),
+    ingredients: String(row.ingredients || ''),
+    specifications: parseList(row.specifications_json, [
+      '100% Pure Unani Botanicals',
+      'Lab Tested for Purity & Potency',
+    ]),
+    sizes: parseList(row.sizes_json, ['Regular Family Bundle', 'Large Value Bundle']),
+    colors: parseList(row.colors_json, ['Natural Botanical', 'Classical Glass Jar']),
+    relatedIds: parseList(row.related_ids_json, []),
+    isFeatured: Boolean(row.is_featured),
+    isBestseller: Boolean(row.is_bestseller),
+    isNewArrival: Boolean(row.is_new_arrival),
+    isTrending: Boolean(row.is_trending),
+    isSpecialOffer: Boolean(row.is_special_offer),
+    isFlashSale: Boolean(row.is_flash_sale),
+    createdAt: String(row.created_at || new Date().toISOString()),
+  };
+}
+
 const router = express.Router();
 
 // ---------- AUTH ROUTES ----------
@@ -171,50 +413,65 @@ router.post('/auth/register', async (req, res) => {
     return res.status(400).json({ error: 'Name, valid email, and password (6+ chars) are required.' });
   }
   const normalizedEmail = email.trim().toLowerCase();
-  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(normalizedEmail);
-  if (existing) {
-    return res.status(409).json({ error: 'An account with this email already exists.' });
-  }
+  const cleanPhone = typeof phone === 'string' ? phone.trim() : '';
 
-  // Attempt Supabase Auth registration
+  let supaId: string | undefined;
+  let supaToken: string | undefined;
+  let supaRefreshToken: string | undefined;
+
   try {
-    await supabaseServer.auth.signUp({
+    const supaRes = await supabaseServer.auth.signUp({
       email: normalizedEmail,
       password: password.trim(),
       options: {
         data: {
           name: name.trim(),
-          phone: typeof phone === 'string' ? phone.trim() : '',
-          role: 'customer',
+          phone: cleanPhone,
         },
       },
     });
+    if (supaRes.error) {
+      if (supaRes.error.message.toLowerCase().includes('already registered')) {
+        return res.status(409).json({ error: 'An account with this email already exists.' });
+      }
+    } else if (supaRes.data?.user) {
+      supaId = supaRes.data.user.id;
+      supaToken = supaRes.data.session?.access_token;
+      supaRefreshToken = supaRes.data.session?.refresh_token;
+    }
   } catch (err) {
     console.warn('[Supabase Auth register notice]', err);
   }
 
-  const passwordHash = hashSecret(password);
-  const now = new Date().toISOString();
-  const result = db
-    .prepare(
-      'INSERT INTO users (name, email, phone, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-    )
-    .run(
-      name.trim(),
-      normalizedEmail,
-      typeof phone === 'string' ? phone.trim() : '',
-      passwordHash,
-      'customer',
-      now
-    );
+  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(normalizedEmail);
+  let userId = 1;
+  if (!existing) {
+    const passwordHash = hashSecret(password);
+    const now = new Date().toISOString();
+    const result = db
+      .prepare('INSERT INTO users (name, email, phone, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(name.trim(), normalizedEmail, cleanPhone, passwordHash, 'customer', now);
+    userId = Number(result.lastInsertRowid);
+  } else {
+    userId = Number((existing as { id: number }).id);
+  }
 
-  const userId = Number(result.lastInsertRowid);
-  const token = createSession(userId, 'customer');
+  const userObj = {
+    id: userId,
+    supaId,
+    supaToken,
+    supaRefreshToken,
+    name: name.trim(),
+    email: normalizedEmail,
+    phone: cleanPhone,
+    role: 'customer' as const,
+  };
+  const token = createSession(userObj);
   res.json({
     id: userId,
     name: name.trim(),
     email: normalizedEmail,
-    phone: typeof phone === 'string' ? phone.trim() : '',
+    phone: cleanPhone,
     role: 'customer',
     token,
   });
@@ -227,45 +484,66 @@ router.post('/auth/login', async (req, res) => {
   }
   const normalizedEmail = email.trim().toLowerCase();
 
-  // Check local database first
-  const user = db
-    .prepare('SELECT id, name, email, phone, password_hash, role FROM users WHERE email = ?')
-    .get(normalizedEmail) as
-    | (AuthUser & { password_hash: string })
-    | undefined;
-
   let authenticated = false;
   let userRole: 'customer' | 'admin' = 'customer';
-  let userId = user ? user.id : 1;
-  let userName = user ? user.name : 'Customer';
-  let userPhone = user ? user.phone : '';
+  let userId = 1;
+  let userName = normalizedEmail.split('@')[0];
+  let userPhone = '';
+  let supaId: string | undefined;
+  let supaToken: string | undefined;
+  let supaRefreshToken: string | undefined;
 
-  if (user && verifySecret(password, user.password_hash)) {
-    authenticated = true;
-    userRole = user.role === 'admin' ? 'admin' : 'customer';
-  } else {
-    // Attempt Supabase Auth verification
-    try {
-      const supaRes = await supabaseServer.auth.signInWithPassword({
-        email: normalizedEmail,
-        password: password.trim(),
-      });
-      if (supaRes.data?.user) {
-        authenticated = true;
-        const meta = supaRes.data.user.user_metadata || {};
-        userName = meta.name || normalizedEmail.split('@')[0];
-        userPhone = meta.phone || '';
-        userRole = normalizedEmail === 'abdullahwev6@email.com' ? 'admin' : 'customer';
-        
-        if (!user) {
-          const insertRes = db
-            .prepare('INSERT INTO users (name, email, phone, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-            .run(userName, normalizedEmail, userPhone, hashSecret(password), userRole, new Date().toISOString());
-          userId = Number(insertRes.lastInsertRowid);
+  try {
+    const supaRes = await supabaseServer.auth.signInWithPassword({
+      email: normalizedEmail,
+      password: password.trim(),
+    });
+    if (supaRes.data?.user) {
+      authenticated = true;
+      supaId = supaRes.data.user.id;
+      supaToken = supaRes.data.session?.access_token;
+      supaRefreshToken = supaRes.data.session?.refresh_token;
+      const meta = supaRes.data.user.user_metadata || {};
+      userName = meta.name || userName;
+      userPhone = meta.phone || '';
+      userRole = isAuthorizedAdminEmail(normalizedEmail, getAdminConfigRow()) ? 'admin' : 'customer';
+
+      if (supaToken) {
+        const supaClient = getSupabaseForRequest(supaToken);
+        const { data: profile } = await supaClient
+          .from('users')
+          .select('name, phone, role')
+          .eq('id', supaId)
+          .maybeSingle();
+        if (profile) {
+          userName = profile.name || userName;
+          userPhone = profile.phone || userPhone;
+          if (profile.role === 'admin') userRole = 'admin';
         }
       }
-    } catch {
-      // Supabase verification failed
+    }
+  } catch {
+    // fallback to local check
+  }
+
+  const localUser = db
+    .prepare('SELECT id, name, email, phone, password_hash, role FROM users WHERE email = ?')
+    .get(normalizedEmail) as (AuthUser & { password_hash: string }) | undefined;
+
+  if (!authenticated && localUser && verifySecret(password, localUser.password_hash)) {
+    authenticated = true;
+    userId = localUser.id;
+    userName = localUser.name;
+    userPhone = localUser.phone;
+    userRole = localUser.role === 'admin' ? 'admin' : 'customer';
+  } else if (authenticated) {
+    if (localUser) {
+      userId = localUser.id;
+    } else {
+      const insertRes = db
+        .prepare('INSERT INTO users (name, email, phone, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(userName, normalizedEmail, userPhone, hashSecret(password), userRole, new Date().toISOString());
+      userId = Number(insertRes.lastInsertRowid);
     }
   }
 
@@ -273,7 +551,17 @@ router.post('/auth/login', async (req, res) => {
     return res.status(401).json({ error: 'Invalid email or password.' });
   }
 
-  const token = createSession(userId, userRole);
+  const token = createSession({
+    id: userId,
+    supaId,
+    supaToken,
+    supaRefreshToken,
+    name: userName,
+    email: normalizedEmail,
+    phone: userPhone,
+    role: userRole,
+  });
+
   res.json({
     id: userId,
     name: userName,
@@ -285,7 +573,15 @@ router.post('/auth/login', async (req, res) => {
 });
 
 router.get('/auth/me', requireAuth, (req: AuthenticatedRequest, res) => {
-  res.json({ user: req.user });
+  res.json({
+    user: {
+      id: req.user!.id,
+      name: req.user!.name,
+      email: req.user!.email,
+      phone: req.user!.phone,
+      role: req.user!.role,
+    },
+  });
 });
 
 router.post('/auth/logout', (req, res) => {
@@ -296,40 +592,145 @@ router.post('/auth/logout', (req, res) => {
   res.json({ ok: true });
 });
 
-router.get('/auth/admin-status', (_req, res) => {
+router.get('/auth/admin-status', async (_req, res) => {
   const envPass = process.env.ADMIN_PASSCODE?.trim();
-  const row = getAdminConfigRow();
   if (envPass) {
     return res.json({ configured: true, viaEnv: true });
   }
+
+  // Check Supabase via valid service role or public RPC
+  const validAdmin = await getValidSupabaseAdmin();
+  if (validAdmin) {
+    try {
+      const { data: cfg } = await validAdmin.from('admin_config').select('passcode_hash').eq('id', 1).maybeSingle();
+      const { data: adm } = await validAdmin.from('users').select('id').eq('role', 'admin').limit(1);
+      if (Boolean(cfg?.passcode_hash) || (adm && adm.length > 0)) {
+        return res.json({ configured: true, viaEnv: false });
+      }
+    } catch {
+      // continue
+    }
+  } else {
+    try {
+      const { data, error } = await supabaseServer.rpc('get_admin_status');
+      if (!error && data === true) {
+        return res.json({ configured: true, viaEnv: false });
+      }
+    } catch {
+      // continue
+    }
+  }
+
+  const row = getAdminConfigRow();
   res.json({ configured: Boolean(row?.passcode_hash), viaEnv: false });
 });
 
-router.post('/auth/admin-claim', (req, res) => {
+router.post('/auth/admin-claim', async (req, res) => {
   const envPass = process.env.ADMIN_PASSCODE?.trim();
   if (envPass) {
     return res.status(403).json({ error: 'Admin passcode is managed via server environment.' });
   }
-  const existing = getAdminConfigRow();
-  if (existing?.passcode_hash) {
-    return res.status(409).json({ error: 'Admin portal has already been initialized. Please sign in.' });
-  }
 
   const { email, password, rememberMe } = req.body || {};
   const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
-  const expectedEmail = getExpectedAdminEmail(existing);
+  const row = getAdminConfigRow();
+  const expectedEmail = getExpectedAdminEmail(row);
 
-  if (!normalizedEmail || normalizedEmail !== expectedEmail) {
+  if (!normalizedEmail || !isAuthorizedAdminEmail(normalizedEmail, row)) {
     return res.status(400).json({
-      error: 'Please enter the authorized Karar Matab admin email address (Abdullahwev6@email.com).',
+      error: `Please enter the authorized Karar Matab admin email address (${expectedEmail}).`,
     });
   }
   if (typeof password !== 'string' || password.trim().length < 6) {
     return res.status(400).json({ error: 'Password must be at least 6 characters.' });
   }
 
-  const hash = hashSecret(password.trim());
+  const cleanPass = password.trim();
+  let supaId: string | undefined;
+  let supaToken: string | undefined;
+  let supaRefreshToken: string | undefined;
+
+  const validAdmin = await getValidSupabaseAdmin();
+
+  // Try signing into Supabase Auth first (handles cold starts where admin already exists)
+  const signInRes = await supabaseServer.auth.signInWithPassword({
+    email: normalizedEmail,
+    password: cleanPass,
+  });
+
+  if (signInRes.data?.user) {
+    supaId = signInRes.data.user.id;
+    supaToken = signInRes.data.session?.access_token;
+    supaRefreshToken = signInRes.data.session?.refresh_token;
+  } else {
+    // Attempt first-time Supabase Auth registration for the admin account
+    const signUpRes = await supabaseServer.auth.signUp({
+      email: normalizedEmail,
+      password: cleanPass,
+      options: {
+        data: {
+          name: 'Karar Matab Admin',
+          phone: '+92 300 0485271',
+        },
+      },
+    });
+
+    if (signUpRes.error) {
+      if (signUpRes.error.message.toLowerCase().includes('already registered')) {
+        return res.status(409).json({
+          error: 'Admin portal is already claimed with a different password. Please sign in with your admin password.',
+        });
+      }
+      return res.status(400).json({ error: signUpRes.error.message });
+    }
+
+    supaId = signUpRes.data?.user?.id;
+    supaToken = signUpRes.data?.session?.access_token;
+    supaRefreshToken = signUpRes.data?.session?.refresh_token;
+
+    if (!supaToken && !validAdmin) {
+      return res.status(202).json({
+        error: `Admin account created! Please confirm the verification email sent to ${normalizedEmail} (or disable 'Confirm email' in Supabase Auth → Providers → Email) and then sign in.`,
+      });
+    }
+  }
+
+  if (validAdmin && supaId) {
+    await validAdmin
+      .from('users')
+      .upsert(
+        {
+          id: supaId,
+          email: normalizedEmail,
+          name: 'Karar Matab Admin',
+          phone: '+92 300 0485271',
+          role: 'admin',
+        },
+        { onConflict: 'id' }
+      );
+  }
+
+  const hash = hashSecret(cleanPass);
   const now = new Date().toISOString();
+
+  // Persist admin_config in Supabase
+  const supaClient = validAdmin || getSupabaseForRequest(supaToken);
+  if (supaToken || validAdmin) {
+    await supaClient
+      .from('admin_config')
+      .upsert(
+        {
+          id: 1,
+          admin_email: normalizedEmail,
+          passcode_hash: hash,
+          claimed_at: now,
+          reset_token_hash: '',
+          reset_expires_at: 0,
+        },
+        { onConflict: 'id' }
+      );
+  }
+
   db.prepare(
     'INSERT OR REPLACE INTO admin_config (id, admin_email, passcode_hash, claimed_at, reset_token_hash, reset_expires_at) VALUES (1, ?, ?, ?, "", 0)'
   ).run(normalizedEmail, hash, now);
@@ -340,9 +741,7 @@ router.post('/auth/admin-claim', (req, res) => {
 
   if (!adminUser) {
     const resInsert = db
-      .prepare(
-        'INSERT INTO users (name, email, phone, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-      )
+      .prepare('INSERT INTO users (name, email, phone, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run('Karar Matab Admin', normalizedEmail, '+92 300 0485271', hash, 'admin', now);
     adminUser = {
       id: Number(resInsert.lastInsertRowid),
@@ -354,39 +753,107 @@ router.post('/auth/admin-claim', (req, res) => {
     db.prepare("UPDATE users SET password_hash = ?, role = 'admin' WHERE id = ?").run(hash, adminUser.id);
   }
 
-  const token = createSession(adminUser.id, 'admin', Boolean(rememberMe));
+  const token = createSession(
+    { ...adminUser, supaId, supaToken, supaRefreshToken, role: 'admin' },
+    Boolean(rememberMe)
+  );
   res.json({ ...adminUser, role: 'admin', token });
 });
 
-router.post('/auth/admin-login', (req, res) => {
+router.post('/auth/admin-login', async (req, res) => {
   const { email, password, rememberMe } = req.body || {};
   const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
   if (!normalizedEmail || typeof password !== 'string' || !password.trim()) {
     return res.status(400).json({ error: 'Email address and password are required.' });
   }
 
+  const cleanPass = password.trim();
   const row = getAdminConfigRow();
-  const expectedEmail = getExpectedAdminEmail(row);
-  if (normalizedEmail !== expectedEmail) {
+  if (!isAuthorizedAdminEmail(normalizedEmail, row)) {
     return res.status(401).json({ error: 'Invalid admin email address or password.' });
   }
 
   const envPass = process.env.ADMIN_PASSCODE?.trim();
   let authorized = false;
+  let supaId: string | undefined;
+  let supaToken: string | undefined;
+  let supaRefreshToken: string | undefined;
+
+  // Always authenticate with Supabase Auth so RLS-protected admin edits persist globally
+  const supaSignIn = await supabaseServer.auth.signInWithPassword({
+    email: normalizedEmail,
+    password: cleanPass,
+  });
+
+  if (supaSignIn.data?.user) {
+    supaId = supaSignIn.data.user.id;
+    supaToken = supaSignIn.data.session?.access_token;
+    supaRefreshToken = supaSignIn.data.session?.refresh_token;
+    authorized = true;
+  }
+
+  const validAdmin = await getValidSupabaseAdmin();
 
   if (envPass) {
-    const a = Buffer.from(password.trim());
+    const a = Buffer.from(cleanPass);
     const b = Buffer.from(envPass);
-    authorized = a.length === b.length && crypto.timingSafeEqual(a, b);
-  } else {
-    if (!row?.passcode_hash) {
-      return res.status(400).json({ error: 'Admin password not yet initialized.' });
+    const envMatches = a.length === b.length && crypto.timingSafeEqual(a, b);
+    if (!envMatches) {
+      authorized = false;
+    } else {
+      authorized = true;
+      // Auto-provision Supabase Auth admin if missing when ADMIN_PASSCODE matches
+      if (!supaToken) {
+        try {
+          const up = await supabaseServer.auth.signUp({
+            email: normalizedEmail,
+            password: cleanPass,
+            options: { data: { name: 'Karar Matab Admin', phone: '+92 300 0485271' } },
+          });
+          if (!up.error && up.data?.user) {
+            supaId = up.data.user.id;
+            supaToken = up.data.session?.access_token;
+            supaRefreshToken = up.data.session?.refresh_token;
+          }
+        } catch {
+          // Ignore rate-limit or email confirmation errors so admin login still succeeds
+        }
+      }
     }
-    authorized = verifySecret(password.trim(), row.passcode_hash);
+  } else if (!authorized) {
+    // Check Supabase admin_config if service role key is valid
+    if (validAdmin) {
+      const { data: cfg } = await validAdmin
+        .from('admin_config')
+        .select('passcode_hash')
+        .eq('id', 1)
+        .maybeSingle();
+      if (cfg?.passcode_hash && verifySecret(cleanPass, cfg.passcode_hash)) {
+        authorized = true;
+      }
+    }
+    if (!authorized && row?.passcode_hash && verifySecret(cleanPass, row.passcode_hash)) {
+      authorized = true;
+    }
   }
 
   if (!authorized) {
     return res.status(401).json({ error: 'Invalid admin email address or password.' });
+  }
+
+  if (validAdmin && supaId) {
+    await validAdmin
+      .from('users')
+      .upsert(
+        {
+          id: supaId,
+          email: normalizedEmail,
+          name: 'Karar Matab Admin',
+          phone: '+92 300 0485271',
+          role: 'admin',
+        },
+        { onConflict: 'id' }
+      );
   }
 
   const now = new Date().toISOString();
@@ -396,10 +863,8 @@ router.post('/auth/admin-login', (req, res) => {
 
   if (!adminUser) {
     const resInsert = db
-      .prepare(
-        'INSERT INTO users (name, email, phone, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-      )
-      .run('Karar Matab Admin', normalizedEmail, '+92 300 0485271', hashSecret(password.trim()), 'admin', now);
+      .prepare('INSERT INTO users (name, email, phone, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run('Karar Matab Admin', normalizedEmail, '+92 300 0485271', hashSecret(cleanPass), 'admin', now);
     adminUser = {
       id: Number(resInsert.lastInsertRowid),
       name: 'Karar Matab Admin',
@@ -408,32 +873,33 @@ router.post('/auth/admin-login', (req, res) => {
     };
   }
 
-  const token = createSession(adminUser.id, 'admin', Boolean(rememberMe));
+  const token = createSession(
+    { ...adminUser, supaId, supaToken, supaRefreshToken, role: 'admin' },
+    Boolean(rememberMe)
+  );
   res.json({ ...adminUser, role: 'admin', token });
 });
 
-router.post('/auth/admin-forgot', (req, res) => {
+router.post('/auth/admin-forgot', async (req, res) => {
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const row = getAdminConfigRow();
-  const expectedEmail = getExpectedAdminEmail(row);
 
-  if (!email || email !== expectedEmail) {
+  if (!email || !isAuthorizedAdminEmail(email, row)) {
     return res.status(404).json({ error: 'No admin portal account found for that email address.' });
   }
 
   if (process.env.ADMIN_PASSCODE?.trim()) {
     return res.json({
       viaEnv: true,
-      message: 'Admin password is managed via server secrets. Update ADMIN_PASSCODE in Settings > Secrets.',
+      message: 'Admin password is managed via server secrets. Update ADMIN_PASSCODE in Environment Variables.',
     });
   }
 
-  if (!row?.passcode_hash) {
-    return res.json({
-      viaEnv: false,
-      unclaimed: true,
-      message: 'Your admin account is not claimed yet. Sign in on the main form with your desired password to set it.',
-    });
+  // Trigger Supabase password recovery email as well
+  try {
+    await supabaseServer.auth.resetPasswordForEmail(email);
+  } catch {
+    // ignore
   }
 
   const code = String(crypto.randomInt(100000, 999999));
@@ -447,7 +913,7 @@ router.post('/auth/admin-forgot', (req, res) => {
 
   res.json({
     viaEnv: false,
-    message: 'A 6-digit verification code has been issued to the server administrator log (valid for 15 minutes).',
+    message: 'Password reset initiated. Check your inbox or server administrator log (valid for 15 minutes).',
   });
 });
 
@@ -458,9 +924,8 @@ router.post('/auth/admin-reset', (req, res) => {
   const { email, code, newPassword } = req.body || {};
   const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
   const row = getAdminConfigRow();
-  const expectedEmail = getExpectedAdminEmail(row);
 
-  if (!row || normalizedEmail !== expectedEmail) {
+  if (!row || !isAuthorizedAdminEmail(normalizedEmail, row)) {
     return res.status(400).json({ error: 'Invalid admin email address.' });
   }
   if (!row.reset_token_hash || Date.now() > row.reset_expires_at) {
@@ -482,42 +947,91 @@ router.post('/auth/admin-reset', (req, res) => {
   res.json({ ok: true, message: 'Admin password updated! You can now sign in with your new password.' });
 });
 
-// ---------- PUBLIC STOREFRONT ROUTES ----------
-router.get('/storefront', (_req, res) => {
+// ---------- PUBLIC STOREFRONT ROUTES (LIVE SUPABASE READS) ----------
+router.get('/storefront', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+
+  try {
+    const [productsRes, sectionsRes, settingsRes, couponsRes, reviewsRes] = await Promise.all([
+      supabaseServer.from('products').select('*').order('created_at', { ascending: true }),
+      supabaseServer.from('homepage_sections').select('id, label, title, enabled, sort_order').order('sort_order', { ascending: true }),
+      supabaseServer.from('store_settings').select('*').eq('id', 1).maybeSingle(),
+      supabaseServer.from('coupons').select('code, type, value, active').eq('active', true),
+      supabaseServer.from('reviews').select('id, product_id, user_name, rating, comment, verified, created_at').order('id', { ascending: false }).limit(30),
+    ]);
+
+    if (!productsRes.error && Array.isArray(productsRes.data) && productsRes.data.length > 0) {
+      const products = productsRes.data.map(serializeSupabaseProduct);
+      const productTitleById = new Map(products.map((p) => [p.id, p.title]));
+
+      const sections = (sectionsRes.data || []).map((s: any) => ({
+        id: String(s.id),
+        label: String(s.label),
+        title: String(s.title),
+        enabled: Boolean(s.enabled),
+        sortOrder: Number(s.sort_order ?? 0),
+      }));
+
+      const settingsRow = settingsRes.data;
+      const settings = settingsRow
+        ? {
+            storeName: String(settingsRow.store_name || 'Karar Matab'),
+            currency: String(settingsRow.currency || 'PKR'),
+            taxRate: Number(settingsRow.tax_rate ?? 0),
+            freeShippingThreshold: Number(settingsRow.free_shipping_threshold ?? 2000),
+            standardShippingFee: Number(settingsRow.standard_shipping_fee ?? 200),
+            expressShippingFee: Number(settingsRow.express_shipping_fee ?? 350),
+            announcementText: String(
+              settingsRow.announcement_text || 'Free Delivery Over Rs. 2000 | 100% Pure Unani Herbal Care'
+            ),
+            flashSaleEndsAt: String(
+              settingsRow.flash_sale_ends_at || new Date(Date.now() + 36 * 60 * 60 * 1000).toISOString()
+            ),
+          }
+        : {
+            storeName: 'Karar Matab',
+            currency: 'PKR',
+            taxRate: 0,
+            freeShippingThreshold: 2000,
+            standardShippingFee: 200,
+            expressShippingFee: 350,
+            announcementText: 'Free Delivery Over Rs. 2000 | 100% Pure Unani Herbal Care',
+            flashSaleEndsAt: new Date(Date.now() + 36 * 60 * 60 * 1000).toISOString(),
+          };
+
+      const coupons = (couponsRes.data || []).map((c: any) => ({
+        code: String(c.code),
+        type: String(c.type),
+        value: Number(c.value ?? 0),
+        active: Boolean(c.active),
+      }));
+
+      const reviews = (reviewsRes.data || []).map((r: any) => ({
+        id: Number(r.id),
+        productId: String(r.product_id),
+        productTitle: productTitleById.get(String(r.product_id)) || undefined,
+        userName: String(r.user_name),
+        rating: Number(r.rating),
+        comment: String(r.comment),
+        verified: Boolean(r.verified),
+        createdAt: String(r.created_at),
+      }));
+
+      return res.json({ products, sections, settings, coupons, reviews });
+    }
+  } catch (err) {
+    console.warn('[Supabase /storefront fallback to local cache]', err);
+  }
+
+  // Fallback to local database if Supabase is unreachable
   const productRows = db.prepare('SELECT * FROM products ORDER BY rowid ASC').all() as unknown as ProductRow[];
   const products = productRows.map(serializeProduct);
-
   const sectionRows = db
     .prepare('SELECT id, label, title, enabled, sort_order FROM homepage_sections ORDER BY sort_order ASC')
     .all() as Array<{ id: string; label: string; title: string; enabled: number; sort_order: number }>;
-
-  const settingsRow = (db.prepare('SELECT * FROM store_settings WHERE id = 1').get() || {
-    store_name: 'Karar Matab',
-    currency: 'PKR',
-    tax_rate: 0,
-    free_shipping_threshold: 2000,
-    standard_shipping_fee: 200,
-    express_shipping_fee: 350,
-    announcement_text: 'Free Delivery Over Rs. 2000 | 100% Pure Unani Herbal Care',
-    flash_sale_ends_at: new Date(Date.now() + 36 * 60 * 60 * 1000).toISOString(),
-  }) as {
-    store_name: string;
-    currency: string;
-    tax_rate: number;
-    free_shipping_threshold: number;
-    standard_shipping_fee: number;
-    express_shipping_fee: number;
-    announcement_text: string;
-    flash_sale_ends_at: string;
-  };
-
-  const couponRows = db.prepare('SELECT code, type, value, active FROM coupons WHERE active = 1').all() as Array<{
-    code: string;
-    type: string;
-    value: number;
-    active: number;
-  }>;
-
+  const settingsRow = db.prepare('SELECT * FROM store_settings WHERE id = 1').get() as any;
+  const couponRows = db.prepare('SELECT code, type, value, active FROM coupons WHERE active = 1').all() as any[];
   const reviewRows = db
     .prepare(
       `SELECT r.id, r.product_id, p.title as product_title, r.user_name, r.rating, r.comment, r.verified, r.created_at
@@ -526,16 +1040,7 @@ router.get('/storefront', (_req, res) => {
        ORDER BY r.id DESC
        LIMIT 30`
     )
-    .all() as Array<{
-    id: number;
-    product_id: string;
-    product_title: string | null;
-    user_name: string;
-    rating: number;
-    comment: string;
-    verified: number;
-    created_at: string;
-  }>;
+    .all() as any[];
 
   res.json({
     products,
@@ -575,7 +1080,7 @@ router.get('/storefront', (_req, res) => {
   });
 });
 
-router.post('/reviews', (req, res) => {
+router.post('/reviews', async (req, res) => {
   const { productId, userName, rating, comment } = req.body || {};
   if (
     typeof productId !== 'string' ||
@@ -587,6 +1092,8 @@ router.post('/reviews', (req, res) => {
   ) {
     return res.status(400).json({ error: 'Product, name, and review comment are required.' });
   }
+
+  const user = resolveSessionUser(req);
   const numericRating = Math.min(5, Math.max(1, Math.round(Number(rating) || 5)));
   const createdAt = new Date().toLocaleDateString('en-PK', {
     month: 'short',
@@ -594,36 +1101,61 @@ router.post('/reviews', (req, res) => {
     year: 'numeric',
   });
 
-  const info = db
-    .prepare(
-      'INSERT INTO reviews (product_id, user_name, rating, comment, verified, created_at) VALUES (?, ?, ?, ?, 1, ?)'
-    )
-    .run(productId.trim(), userName.trim(), numericRating, comment.trim(), createdAt);
+  const supa = getSupabaseForRequest(user?.supaToken);
+  const { data: supaReview, error } = await supa
+    .from('reviews')
+    .insert({
+      product_id: productId.trim(),
+      user_id: user?.supaId || null,
+      user_name: userName.trim(),
+      rating: numericRating,
+      comment: comment.trim(),
+      verified: false,
+      created_at: createdAt,
+    })
+    .select('*')
+    .single();
 
-  const stats = db
-    .prepare('SELECT AVG(rating) as avgR, COUNT(*) as cnt FROM reviews WHERE product_id = ?')
-    .get(productId.trim()) as { avgR: number; cnt: number } | undefined;
-
-  if (stats && stats.cnt > 0) {
-    db.prepare(
-      'UPDATE products SET rating = ?, reviews_count = reviews_count + 1 WHERE id = ?'
-    ).run(Number(stats.avgR.toFixed(1)), productId.trim());
+  if (error) {
+    return res.status(400).json({ error: error.message });
   }
 
+  // Sync local fallback too
+  db.prepare(
+    'INSERT INTO reviews (product_id, user_name, rating, comment, verified, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+  ).run(productId.trim(), userName.trim(), numericRating, comment.trim(), supaReview.verified ? 1 : 0, createdAt);
+
   res.status(201).json({
-    id: Number(info.lastInsertRowid),
-    productId: productId.trim(),
-    userName: userName.trim(),
-    rating: numericRating,
-    comment: comment.trim(),
-    verified: true,
-    createdAt,
+    id: Number(supaReview.id),
+    productId: String(supaReview.product_id),
+    userName: String(supaReview.user_name),
+    rating: Number(supaReview.rating),
+    comment: String(supaReview.comment),
+    verified: Boolean(supaReview.verified),
+    createdAt: String(supaReview.created_at || createdAt),
   });
 });
 
-router.post('/coupons/validate', (req, res) => {
+router.post('/coupons/validate', async (req, res) => {
   const code = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
   if (!code) return res.status(400).json({ error: 'Coupon code required.' });
+
+  const { data: supaCoupon } = await supabaseServer
+    .from('coupons')
+    .select('code, type, value, active')
+    .eq('code', code)
+    .eq('active', true)
+    .maybeSingle();
+
+  if (supaCoupon) {
+    return res.json({
+      code: supaCoupon.code,
+      type: supaCoupon.type,
+      value: Number(supaCoupon.value),
+      active: true,
+    });
+  }
+
   const row = db
     .prepare('SELECT code, type, value, active FROM coupons WHERE code = ? AND active = 1')
     .get(code) as { code: string; type: string; value: number; active: number } | undefined;
@@ -633,9 +1165,21 @@ router.post('/coupons/validate', (req, res) => {
   res.json({ code: row.code, type: row.type, value: row.value, active: true });
 });
 
-router.get('/cart/:sessionKey', (req, res) => {
+router.get('/cart/:sessionKey', async (req, res) => {
   const key = req.params.sessionKey?.trim();
   if (!key) return res.json({ items: [] });
+
+  const user = resolveSessionUser(req);
+  const supa = getSupabaseForRequest(user?.supaToken, key);
+  try {
+    const { data } = await supa.from('carts').select('items_json').eq('session_key', key).maybeSingle();
+    if (data && Array.isArray(data.items_json)) {
+      return res.json({ items: data.items_json });
+    }
+  } catch {
+    // fallback
+  }
+
   const row = db.prepare('SELECT items_json FROM carts WHERE session_key = ?').get(key) as
     | { items_json: string }
     | undefined;
@@ -646,10 +1190,27 @@ router.get('/cart/:sessionKey', (req, res) => {
   }
 });
 
-router.put('/cart/:sessionKey', (req, res) => {
+router.put('/cart/:sessionKey', async (req, res) => {
   const key = req.params.sessionKey?.trim();
   const items = Array.isArray(req.body?.items) ? req.body.items : [];
   if (!key) return res.status(400).json({ error: 'Invalid cart session key.' });
+
+  const user = resolveSessionUser(req);
+  const supa = getSupabaseForRequest(user?.supaToken, key);
+  try {
+    await supa.from('carts').upsert(
+      {
+        session_key: key,
+        user_id: user?.supaId || null,
+        items_json: items,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'session_key' }
+    );
+  } catch {
+    // ignore
+  }
+
   db.prepare(
     'INSERT OR REPLACE INTO carts (session_key, items_json, updated_at) VALUES (?, ?, ?)'
   ).run(key, JSON.stringify(items), new Date().toISOString());
@@ -685,29 +1246,56 @@ router.post('/orders', async (req, res) => {
   const taxAmount = Number(body.taxAmount) || 0;
   const discountAmount = Number(body.discountAmount) || 0;
   const total = Math.max(0, Number(body.total) || subtotal + shippingFee + taxAmount - discountAmount);
+  const email = typeof body.email === 'string' ? body.email.trim() : user?.email || '';
+  const shippingMethod = typeof body.shippingMethod === 'string' ? body.shippingMethod : 'standard';
+  const paymentMethod = typeof body.paymentMethod === 'string' ? body.paymentMethod : 'cod';
+  const couponCode = typeof body.couponCode === 'string' ? body.couponCode.trim().toUpperCase() : '';
 
-  // Sync with Supabase Orders
-  try {
-    await supabaseServer.from('orders').insert({
-      tracking_id: trackingId,
-      customer_name: customerName,
-      email: typeof body.email === 'string' ? body.email.trim() : '',
-      phone,
-      shipping_address: shippingAddress,
-      billing_address: billingAddress,
-      shipping_method: typeof body.shippingMethod === 'string' ? body.shippingMethod : 'standard',
-      payment_method: typeof body.paymentMethod === 'string' ? body.paymentMethod : 'cod',
-      subtotal,
-      shipping_fee: shippingFee,
-      tax_amount: taxAmount,
-      discount_amount: discountAmount,
-      coupon_code: typeof body.couponCode === 'string' ? body.couponCode.trim().toUpperCase() : '',
-      total,
-      items_json: items,
-      status_step: 1,
-    });
-  } catch (err) {
-    console.warn('[Supabase order sync notice]', err);
+  // Save directly to Supabase Orders (and trigger trg_orders_decrement_stock updates stock)
+  const { client: supa } =
+    user?.supaToken || user?.supaRefreshToken
+      ? await getActiveSupabaseForUser(user)
+      : { client: getSupabaseForRequest(null) };
+  const { error: supaError } = await supa.from('orders').insert({
+    tracking_id: trackingId,
+    user_id: user?.supaId || null,
+    customer_name: customerName,
+    email,
+    phone,
+    shipping_address: shippingAddress,
+    billing_address: billingAddress,
+    shipping_method: shippingMethod,
+    payment_method: paymentMethod,
+    subtotal,
+    shipping_fee: shippingFee,
+    tax_amount: taxAmount,
+    discount_amount: discountAmount,
+    coupon_code: couponCode,
+    total,
+    items_json: items,
+    status_step: 1,
+  });
+
+  if (supaError) {
+    console.error('[Supabase order save error]', supaError);
+    return res.status(502).json({ error: `Could not save order to database: ${supaError.message}` });
+  }
+
+  // Also decrement stock via admin client if valid (when trigger isn't installed yet)
+  const validAdmin = await getValidSupabaseAdmin();
+  if (validAdmin) {
+    for (const item of items) {
+      const qty = Math.max(1, Math.round(Number(item.quantity) || 1));
+      if (typeof item.id === 'string') {
+        const { data: prod } = await validAdmin.from('products').select('stock').eq('id', item.id).maybeSingle();
+        if (prod) {
+          await validAdmin
+            .from('products')
+            .update({ stock: Math.max(0, Number(prod.stock) - qty) })
+            .eq('id', item.id);
+        }
+      }
+    }
   }
 
   db.prepare(`
@@ -720,32 +1308,28 @@ router.post('/orders', async (req, res) => {
     trackingId,
     user ? user.id : null,
     customerName,
-    typeof body.email === 'string' ? body.email.trim() : '',
+    email,
     phone,
     shippingAddress,
     billingAddress,
-    typeof body.shippingMethod === 'string' ? body.shippingMethod : 'standard',
-    typeof body.paymentMethod === 'string' ? body.paymentMethod : 'cod',
+    shippingMethod,
+    paymentMethod,
     subtotal,
     shippingFee,
     taxAmount,
     discountAmount,
-    typeof body.couponCode === 'string' ? body.couponCode.trim().toUpperCase() : '',
+    couponCode,
     total,
     JSON.stringify(items),
     1,
     createdAt
   );
 
-  const decStock = db.prepare(
-    'UPDATE products SET stock = MAX(0, stock - ?) WHERE id = ?'
-  );
+  const decStock = db.prepare('UPDATE products SET stock = MAX(0, stock - ?) WHERE id = ?');
   for (const item of items) {
     const qty = Math.max(1, Math.round(Number(item.quantity) || 1));
-    const baseId = typeof item.id === 'string' ? item.id.split('-').slice(0, 2).join('-') : '';
     if (typeof item.id === 'string') {
       decStock.run(qty, item.id);
-      if (baseId) decStock.run(qty, baseId);
     }
   }
 
@@ -755,7 +1339,7 @@ router.post('/orders', async (req, res) => {
     phone,
     address: shippingAddress,
     billingAddress,
-    paymentMethod: body.paymentMethod || 'cod',
+    paymentMethod,
     subtotal,
     shippingFee,
     taxAmount,
@@ -768,8 +1352,19 @@ router.post('/orders', async (req, res) => {
 });
 
 router.get('/orders/track/:trackingId', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   const trackingId = req.params.trackingId.trim().toUpperCase();
-  let row = db.prepare('SELECT * FROM orders WHERE UPPER(tracking_id) = ?').get(trackingId) as
+
+  try {
+    const { data, error } = await supabaseServer.rpc('track_order', { p_tracking_id: trackingId });
+    if (!error && data) {
+      return res.json(data);
+    }
+  } catch {
+    // fallback
+  }
+
+  const row = db.prepare('SELECT * FROM orders WHERE UPPER(tracking_id) = ?').get(trackingId) as
     | {
         tracking_id: string;
         customer_name: string;
@@ -780,29 +1375,6 @@ router.get('/orders/track/:trackingId', async (req, res) => {
         created_at: string;
       }
     | undefined;
-
-  if (!row) {
-    try {
-      const { data } = await supabaseServer
-        .from('orders')
-        .select('*')
-        .ilike('tracking_id', trackingId)
-        .single();
-      if (data) {
-        row = {
-          tracking_id: data.tracking_id,
-          customer_name: data.customer_name,
-          shipping_address: data.shipping_address,
-          total: Number(data.total),
-          items_json: typeof data.items_json === 'string' ? data.items_json : JSON.stringify(data.items_json || []),
-          status_step: Number(data.status_step || 1),
-          created_at: data.created_at ? new Date(data.created_at).toLocaleDateString('en-PK', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Recent',
-        };
-      }
-    } catch {
-      // Fallback
-    }
-  }
 
   if (!row) return res.status(404).json({ error: 'Order not found.' });
   res.json({
@@ -816,11 +1388,12 @@ router.get('/orders/track/:trackingId', async (req, res) => {
   });
 });
 
-router.post('/newsletter', (req, res) => {
+router.post('/newsletter', async (req, res) => {
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   if (!email || !email.includes('@')) {
     return res.status(400).json({ error: 'Valid email is required.' });
   }
+  await supabaseServer.from('newsletter').upsert({ email }, { onConflict: 'email' });
   db.prepare('INSERT OR IGNORE INTO newsletter (email, created_at) VALUES (?, ?)').run(
     email,
     new Date().toISOString()
@@ -828,40 +1401,60 @@ router.post('/newsletter', (req, res) => {
   res.json({ ok: true });
 });
 
-// ---------- CUSTOMER DASHBOARD ROUTES ----------
-router.get('/customer/dashboard', requireAuth, (req: AuthenticatedRequest, res) => {
-  const userId = req.user!.id;
+// ---------- CUSTOMER DASHBOARD ROUTES (SUPABASE-SYNCED) ----------
+router.get('/customer/dashboard', requireAuth, async (req: AuthenticatedRequest, res) => {
+  const user = req.user!;
+  const { client: supa, hasAuthContext } = await getActiveSupabaseForUser(user);
+
+  if (user.supaId && hasAuthContext) {
+    try {
+      const [addrRes, ordRes, wishRes] = await Promise.all([
+        supa.from('addresses').select('*').eq('user_id', user.supaId).order('is_default', { ascending: false }).order('id', { ascending: false }),
+        supa.from('orders').select('*').eq('user_id', user.supaId).order('id', { ascending: false }),
+        supa.from('wishlist').select('product_id').eq('user_id', user.supaId).order('created_at', { ascending: false }),
+      ]);
+
+      return res.json({
+        addresses: (addrRes.data || []).map((a: any) => ({
+          id: Number(a.id),
+          label: String(a.label),
+          fullName: String(a.full_name),
+          phone: String(a.phone),
+          email: String(a.email || ''),
+          addressLine1: String(a.address_line1),
+          addressLine2: String(a.address_line2 || ''),
+          city: String(a.city),
+          province: String(a.province),
+          postalCode: String(a.postal_code || ''),
+          country: String(a.country),
+          isDefault: Boolean(a.is_default),
+        })),
+        orders: (ordRes.data || []).map((o: any) => ({
+          trackingId: String(o.tracking_id),
+          customerName: String(o.customer_name),
+          phone: String(o.phone),
+          address: String(o.shipping_address),
+          total: Number(o.total),
+          items: Array.isArray(o.items_json) ? o.items_json : JSON.parse(o.items_json || '[]'),
+          statusStep: Number(o.status_step ?? 1),
+          createdAt: new Date(o.created_at).toLocaleDateString('en-PK', {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+          }),
+        })),
+        wishlistIds: (wishRes.data || []).map((w: any) => String(w.product_id)),
+      });
+    } catch {
+      // fallback below
+    }
+  }
+
+  const userId = user.id;
   const addresses = db
     .prepare('SELECT * FROM addresses WHERE user_id = ? ORDER BY is_default DESC, id DESC')
-    .all(userId) as Array<{
-    id: number;
-    label: string;
-    full_name: string;
-    phone: string;
-    email: string;
-    address_line1: string;
-    address_line2: string;
-    city: string;
-    province: string;
-    postal_code: string;
-    country: string;
-    is_default: number;
-  }>;
-
-  const orders = db
-    .prepare('SELECT * FROM orders WHERE user_id = ? ORDER BY id DESC')
-    .all(userId) as Array<{
-    id: number;
-    tracking_id: string;
-    customer_name: string;
-    phone: string;
-    shipping_address: string;
-    total: number;
-    items_json: string;
-    status_step: number;
-    created_at: string;
-  }>;
-
+    .all(userId) as any[];
+  const orders = db.prepare('SELECT * FROM orders WHERE user_id = ? ORDER BY id DESC').all(userId) as any[];
   const wishlistRows = db
     .prepare('SELECT product_id FROM wishlist WHERE user_id = ? ORDER BY created_at DESC')
     .all(userId) as Array<{ product_id: string }>;
@@ -895,14 +1488,43 @@ router.get('/customer/dashboard', requireAuth, (req: AuthenticatedRequest, res) 
   });
 });
 
-router.post('/customer/addresses', requireAuth, (req: AuthenticatedRequest, res) => {
-  const userId = req.user!.id;
+router.post('/customer/addresses', requireAuth, async (req: AuthenticatedRequest, res) => {
+  const user = req.user!;
   const b = req.body || {};
   if (!b.fullName || !b.phone || !b.addressLine1 || !b.city) {
     return res.status(400).json({ error: 'Full name, phone, address line 1, and city are required.' });
   }
+
+  const { client: supa, hasAuthContext } = await getActiveSupabaseForUser(user);
+  if (user.supaId && hasAuthContext) {
+    if (b.isDefault) {
+      await supa.from('addresses').update({ is_default: false }).eq('user_id', user.supaId);
+    }
+    const { data, error } = await supa
+      .from('addresses')
+      .insert({
+        user_id: user.supaId,
+        label: String(b.label || 'Home'),
+        full_name: String(b.fullName),
+        phone: String(b.phone),
+        email: String(b.email || user.email),
+        address_line1: String(b.addressLine1),
+        address_line2: String(b.addressLine2 || ''),
+        city: String(b.city),
+        province: String(b.province || 'Punjab'),
+        postal_code: String(b.postalCode || ''),
+        country: String(b.country || 'Pakistan'),
+        is_default: Boolean(b.isDefault),
+      })
+      .select('id')
+      .single();
+
+    if (error) return res.status(400).json({ error: error.message });
+    return res.status(201).json({ id: Number(data.id) });
+  }
+
   if (b.isDefault) {
-    db.prepare('UPDATE addresses SET is_default = 0 WHERE user_id = ?').run(userId);
+    db.prepare('UPDATE addresses SET is_default = 0 WHERE user_id = ?').run(user.id);
   }
   const info = db
     .prepare(`
@@ -912,11 +1534,11 @@ router.post('/customer/addresses', requireAuth, (req: AuthenticatedRequest, res)
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     .run(
-      userId,
+      user.id,
       String(b.label || 'Home'),
       String(b.fullName),
       String(b.phone),
-      String(b.email || req.user!.email),
+      String(b.email || user.email),
       String(b.addressLine1),
       String(b.addressLine2 || ''),
       String(b.city),
@@ -929,62 +1551,118 @@ router.post('/customer/addresses', requireAuth, (req: AuthenticatedRequest, res)
   res.status(201).json({ id: Number(info.lastInsertRowid) });
 });
 
-router.delete('/customer/addresses/:id', requireAuth, (req: AuthenticatedRequest, res) => {
-  db.prepare('DELETE FROM addresses WHERE id = ? AND user_id = ?').run(
-    Number(req.params.id),
-    req.user!.id
-  );
+router.delete('/customer/addresses/:id', requireAuth, async (req: AuthenticatedRequest, res) => {
+  const user = req.user!;
+  const { client: supa, hasAuthContext } = await getActiveSupabaseForUser(user);
+  if (user.supaId && hasAuthContext) {
+    await supa.from('addresses').delete().eq('id', Number(req.params.id)).eq('user_id', user.supaId);
+  }
+  db.prepare('DELETE FROM addresses WHERE id = ? AND user_id = ?').run(Number(req.params.id), user.id);
   res.json({ ok: true });
 });
 
-router.post('/customer/wishlist/:productId', requireAuth, (req: AuthenticatedRequest, res) => {
-  const userId = req.user!.id;
+router.post('/customer/wishlist/:productId', requireAuth, async (req: AuthenticatedRequest, res) => {
+  const user = req.user!;
   const productId = req.params.productId;
+  const { client: supa, hasAuthContext } = await getActiveSupabaseForUser(user);
+
+  if (user.supaId && hasAuthContext) {
+    const { data: exists } = await supa
+      .from('wishlist')
+      .select('product_id')
+      .eq('user_id', user.supaId)
+      .eq('product_id', productId)
+      .maybeSingle();
+
+    if (exists) {
+      await supa.from('wishlist').delete().eq('user_id', user.supaId).eq('product_id', productId);
+      return res.json({ saved: false });
+    }
+    await supa.from('wishlist').insert({ user_id: user.supaId, product_id: productId });
+    return res.json({ saved: true });
+  }
+
   const exists = db
     .prepare('SELECT product_id FROM wishlist WHERE user_id = ? AND product_id = ?')
-    .get(userId, productId);
+    .get(user.id, productId);
   if (exists) {
-    db.prepare('DELETE FROM wishlist WHERE user_id = ? AND product_id = ?').run(userId, productId);
+    db.prepare('DELETE FROM wishlist WHERE user_id = ? AND product_id = ?').run(user.id, productId);
     return res.json({ saved: false });
   }
   db.prepare('INSERT INTO wishlist (user_id, product_id, created_at) VALUES (?, ?, ?)').run(
-    userId,
+    user.id,
     productId,
     new Date().toISOString()
   );
   res.json({ saved: true });
 });
 
-// ---------- ADMIN DASHBOARD ROUTES ----------
-router.get('/admin/overview', requireAdmin, (_req, res) => {
-  const orders = db.prepare('SELECT * FROM orders ORDER BY id DESC').all() as Array<{
-    id: number;
-    tracking_id: string;
-    customer_name: string;
-    phone: string;
-    shipping_address: string;
-    payment_method: string;
-    total: number;
-    items_json: string;
-    status_step: number;
-    created_at: string;
-  }>;
+// ---------- ADMIN DASHBOARD ROUTES (ALL CHANGES SYNCED TO SUPABASE) ----------
+router.get('/admin/overview', requireAdmin, async (req: AuthenticatedRequest, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const { client: supa } = await getActiveSupabaseForUser(req.user);
 
+  try {
+    const [ordersRes, productsRes, couponsRes, usersCountRes, newsletterCountRes] = await Promise.all([
+      supa.from('orders').select('*').order('id', { ascending: false }),
+      supa.from('products').select('*').order('stock', { ascending: true }),
+      supa.from('coupons').select('code, type, value, active').order('code', { ascending: true }),
+      supa.from('users').select('id', { count: 'exact', head: true }).eq('role', 'customer'),
+      supa.from('newsletter').select('email', { count: 'exact', head: true }),
+    ]);
+
+    if (!ordersRes.error && !productsRes.error) {
+      const supaOrders = ordersRes.data || [];
+      const supaProducts = (productsRes.data || []).map(serializeSupabaseProduct);
+      const lowStock = supaProducts.filter((p) => p.stock <= p.lowStockThreshold);
+      const totalRevenue = supaOrders.reduce((s: number, o: any) => s + Number(o.total || 0), 0);
+
+      return res.json({
+        metrics: {
+          totalRevenue,
+          totalOrders: supaOrders.length,
+          totalProducts: supaProducts.length,
+          lowStockCount: lowStock.length,
+          customersCount: usersCountRes.count ?? 0,
+          newsletterCount: newsletterCountRes.count ?? 0,
+        },
+        lowStockProducts: lowStock,
+        orders: supaOrders.map((o: any) => ({
+          id: Number(o.id),
+          trackingId: String(o.tracking_id),
+          customerName: String(o.customer_name),
+          phone: String(o.phone),
+          address: String(o.shipping_address),
+          paymentMethod: String(o.payment_method || 'cod'),
+          total: Number(o.total || 0),
+          items: Array.isArray(o.items_json) ? o.items_json : JSON.parse(o.items_json || '[]'),
+          statusStep: Number(o.status_step ?? 1),
+          createdAt: new Date(o.created_at).toLocaleDateString('en-PK', {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+          }),
+        })),
+        coupons: (couponsRes.data || []).map((c: any) => ({
+          code: String(c.code),
+          type: String(c.type),
+          value: Number(c.value ?? 0),
+          active: Boolean(c.active),
+        })),
+      });
+    }
+  } catch (err) {
+    console.warn('[Supabase admin/overview fallback]', err);
+  }
+
+  // Fallback to local db
+  const orders = db.prepare('SELECT * FROM orders ORDER BY id DESC').all() as any[];
   const products = db.prepare('SELECT * FROM products ORDER BY stock ASC').all() as unknown as ProductRow[];
   const lowStock = products.filter((p) => p.stock <= p.low_stock_threshold).map(serializeProduct);
   const totalRevenue = orders.reduce((s, o) => s + o.total, 0);
-  const customersCount = (
-    db.prepare("SELECT COUNT(*) as c FROM users WHERE role = 'customer'").get() as { c: number }
-  ).c;
-  const newsletterCount = (
-    db.prepare('SELECT COUNT(*) as c FROM newsletter').get() as { c: number }
-  ).c;
-  const coupons = db.prepare('SELECT code, type, value, active FROM coupons ORDER BY code ASC').all() as Array<{
-    code: string;
-    type: string;
-    value: number;
-    active: number;
-  }>;
+  const customersCount = (db.prepare("SELECT COUNT(*) as c FROM users WHERE role = 'customer'").get() as { c: number }).c;
+  const newsletterCount = (db.prepare('SELECT COUNT(*) as c FROM newsletter').get() as { c: number }).c;
+  const coupons = db.prepare('SELECT code, type, value, active FROM coupons ORDER BY code ASC').all() as any[];
 
   res.json({
     metrics: {
@@ -1017,20 +1695,94 @@ router.get('/admin/overview', requireAdmin, (_req, res) => {
   });
 });
 
-router.post('/admin/products', requireAdmin, (req, res) => {
+router.post('/admin/products', requireAdmin, async (req: AuthenticatedRequest, res) => {
   const p = req.body || {};
-  if (!p.title || !p.category || Number(p.price) <= 0) {
-    return res.status(400).json({ error: 'Product title, category, and positive price are required.' });
+  const title = typeof p.title === 'string' ? p.title.trim() : '';
+  const category = typeof p.category === 'string' && p.category.trim() ? p.category.trim() : 'immunity';
+  const price = toFiniteNumber(p.price, 0);
+
+  if (!title || price <= 0) {
+    return res.status(400).json({ error: 'Product name and a positive sale price are required.' });
   }
-  const image = typeof p.image === 'string' && isSafeAssetOrHttpUrl(p.image) ? p.image.trim() : '/assets/extracted/best_1.png';
-  const videoUrl = typeof p.videoUrl === 'string' && isSafeAssetOrHttpUrl(p.videoUrl) ? p.videoUrl.trim() : '';
+
+  const { client: supa, hasAuthContext } = await getActiveSupabaseForUser(req.user);
+  if (!hasAuthContext) {
+    return res.status(401).json({
+      error: await getMissingSupabaseAuthError(req.user?.email),
+    });
+  }
+
+  const image = normalizeAssetPath(p.image, '/assets/extracted/best_1.png') || '/assets/extracted/best_1.png';
+  const videoUrl = normalizeAssetPath(p.videoUrl, '');
   const id =
     typeof p.id === 'string' && p.id.trim()
       ? p.id.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '-')
       : `km-${Date.now()}`;
 
+  const gallery =
+    Array.isArray(p.gallery) && p.gallery.length
+      ? p.gallery.map((g: unknown) => normalizeAssetPath(g, '')).filter(Boolean)
+      : [image];
+  if (gallery.length === 0) gallery.push(image);
+
+  const specifications = Array.isArray(p.specifications) ? p.specifications : [];
+  const sizes = Array.isArray(p.sizes) && p.sizes.length ? p.sizes : ['Regular Family Bundle', 'Large Value Bundle'];
+  const colors = Array.isArray(p.colors) && p.colors.length ? p.colors : ['Natural Botanical', 'Classical Glass Jar'];
+  const relatedIds = Array.isArray(p.relatedIds) ? p.relatedIds : [];
+
+  const parsedOriginal = toFiniteNumber(p.originalPrice, 0);
+  const originalPrice = parsedOriginal > 0 ? parsedOriginal : null;
+  const stock = Math.max(0, Math.round(toFiniteNumber(p.stock, 20)));
+  const lowStockThreshold = Math.max(1, Math.round(toFiniteNumber(p.lowStockThreshold, 8)));
+  const rating = Math.min(5, Math.max(0, toFiniteNumber(p.rating, 4.8)));
+  const reviewsCount = Math.max(0, Math.round(toFiniteNumber(p.reviews, 0)));
+
+  const { data: createdSupa, error } = await supa
+    .from('products')
+    .insert({
+      id,
+      title,
+      subtitle: String(p.subtitle || ''),
+      category,
+      subcategory: String(p.subcategory || 'Unani Remedies'),
+      brand: String(p.brand || 'Karar Matab Classical'),
+      sku: String(p.sku || `KM-${id.toUpperCase()}`),
+      barcode: String(p.barcode || `8964${Math.floor(10000000 + Math.random() * 89999999)}`),
+      product_type: String(p.productType || 'physical'),
+      price,
+      original_price: originalPrice,
+      stock,
+      low_stock_threshold: lowStockThreshold,
+      rating,
+      reviews_count: reviewsCount,
+      image,
+      gallery_json: gallery,
+      video_url: videoUrl,
+      cta_label: p.ctaLabel === 'Buy Now' ? 'Buy Now' : 'Add to Cart',
+      description: String(p.description || ''),
+      short_description: String(p.shortDescription || ''),
+      ingredients: String(p.ingredients || 'Pure Unani Botanicals'),
+      specifications_json: specifications,
+      sizes_json: sizes,
+      colors_json: colors,
+      related_ids_json: relatedIds,
+      is_featured: Boolean(p.isFeatured),
+      is_bestseller: Boolean(p.isBestseller),
+      is_new_arrival: Boolean(p.isNewArrival),
+      is_trending: Boolean(p.isTrending),
+      is_special_offer: Boolean(p.isSpecialOffer),
+      is_flash_sale: Boolean(p.isFlashSale),
+    })
+    .select('*')
+    .single();
+
+  if (error) {
+    const formatted = formatSupabaseWriteError('Failed to save product to Supabase', error);
+    return res.status(formatted.status).json({ error: formatted.error });
+  }
+
   db.prepare(`
-    INSERT INTO products (
+    INSERT OR REPLACE INTO products (
       id, title, subtitle, category, subcategory, brand, sku, barcode, product_type,
       price, original_price, stock, low_stock_threshold, rating, reviews_count,
       image, gallery_json, video_url, cta_label, description, short_description,
@@ -1039,31 +1791,31 @@ router.post('/admin/products', requireAdmin, (req, res) => {
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
-    String(p.title).trim(),
+    title,
     String(p.subtitle || ''),
-    String(p.category).trim(),
+    category,
     String(p.subcategory || 'Unani Remedies'),
     String(p.brand || 'Karar Matab Classical'),
     String(p.sku || `KM-${id.toUpperCase()}`),
     String(p.barcode || `8964${Math.floor(10000000 + Math.random() * 89999999)}`),
     String(p.productType || 'physical'),
-    Number(p.price),
-    p.originalPrice ? Number(p.originalPrice) : null,
-    Math.max(0, Math.round(Number(p.stock ?? 20))),
-    Math.max(1, Math.round(Number(p.lowStockThreshold ?? 8))),
-    Number(p.rating ?? 4.8),
-    Number(p.reviews ?? 0),
-    image || '/assets/extracted/best_1.png',
-    JSON.stringify(Array.isArray(p.gallery) && p.gallery.length ? p.gallery.filter(isSafeAssetOrHttpUrl) : [image || '/assets/extracted/best_1.png']),
+    price,
+    originalPrice,
+    stock,
+    lowStockThreshold,
+    rating,
+    reviewsCount,
+    image,
+    JSON.stringify(gallery),
     videoUrl,
     p.ctaLabel === 'Buy Now' ? 'Buy Now' : 'Add to Cart',
     String(p.description || ''),
     String(p.shortDescription || ''),
     String(p.ingredients || 'Pure Unani Botanicals'),
-    JSON.stringify(Array.isArray(p.specifications) ? p.specifications : []),
-    JSON.stringify(Array.isArray(p.sizes) && p.sizes.length ? p.sizes : ['Regular Family Bundle', 'Large Value Bundle']),
-    JSON.stringify(Array.isArray(p.colors) && p.colors.length ? p.colors : ['Natural Botanical', 'Classical Glass Jar']),
-    JSON.stringify(Array.isArray(p.relatedIds) ? p.relatedIds : []),
+    JSON.stringify(specifications),
+    JSON.stringify(sizes),
+    JSON.stringify(colors),
+    JSON.stringify(relatedIds),
     p.isFeatured ? 1 : 0,
     p.isBestseller ? 1 : 0,
     p.isNewArrival ? 1 : 0,
@@ -1073,18 +1825,78 @@ router.post('/admin/products', requireAdmin, (req, res) => {
     new Date().toISOString()
   );
 
-  const created = db.prepare('SELECT * FROM products WHERE id = ?').get(id) as unknown as ProductRow;
-  res.status(201).json(serializeProduct(created));
+  res.status(201).json(serializeSupabaseProduct(createdSupa));
 });
 
-router.put('/admin/products/:id', requireAdmin, (req, res) => {
+router.put('/admin/products/:id', requireAdmin, async (req: AuthenticatedRequest, res) => {
   const id = req.params.id;
-  const existing = db.prepare('SELECT * FROM products WHERE id = ?').get(id) as unknown as ProductRow | undefined;
-  if (!existing) return res.status(404).json({ error: 'Product not found.' });
-  const p = req.body || {};
+  const { client: supa, hasAuthContext } = await getActiveSupabaseForUser(req.user);
+  if (!hasAuthContext) {
+    return res.status(401).json({
+      error: await getMissingSupabaseAuthError(req.user?.email),
+    });
+  }
 
-  const image = typeof p.image === 'string' && isSafeAssetOrHttpUrl(p.image) ? p.image.trim() : existing.image;
-  const videoUrl = typeof p.videoUrl === 'string' && isSafeAssetOrHttpUrl(p.videoUrl) ? p.videoUrl.trim() : existing.video_url;
+  const { data: existingSupa, error: fetchErr } = await supa.from('products').select('*').eq('id', id).maybeSingle();
+  if (fetchErr) {
+    const formatted = formatSupabaseWriteError('Could not load product', fetchErr);
+    return res.status(formatted.status).json({ error: formatted.error });
+  }
+  if (!existingSupa) return res.status(404).json({ error: 'Product not found.' });
+
+  const p = req.body || {};
+  const image = normalizeAssetPath(p.image, existingSupa.image) || existingSupa.image;
+  const videoUrl = p.videoUrl !== undefined ? normalizeAssetPath(p.videoUrl, '') : existingSupa.video_url;
+  const price = p.price !== undefined ? toFiniteNumber(p.price, Number(existingSupa.price)) : Number(existingSupa.price);
+  if (price <= 0) {
+    return res.status(400).json({ error: 'Sale price must be greater than 0.' });
+  }
+  const parsedOriginal = p.originalPrice !== undefined ? toFiniteNumber(p.originalPrice, 0) : null;
+
+  const updatePayload = {
+    title: String(p.title ?? existingSupa.title).trim(),
+    category: String(p.category ?? existingSupa.category),
+    subcategory: String(p.subcategory ?? existingSupa.subcategory),
+    brand: String(p.brand ?? existingSupa.brand),
+    sku: String(p.sku ?? existingSupa.sku),
+    barcode: String(p.barcode ?? existingSupa.barcode),
+    product_type: String(p.productType ?? existingSupa.product_type),
+    price,
+    original_price: parsedOriginal !== null ? (parsedOriginal > 0 ? parsedOriginal : null) : existingSupa.original_price,
+    stock: p.stock !== undefined ? Math.max(0, Math.round(toFiniteNumber(p.stock, existingSupa.stock))) : existingSupa.stock,
+    low_stock_threshold:
+      p.lowStockThreshold !== undefined
+        ? Math.max(1, Math.round(toFiniteNumber(p.lowStockThreshold, existingSupa.low_stock_threshold)))
+        : existingSupa.low_stock_threshold,
+    image,
+    gallery_json: Array.isArray(p.gallery)
+      ? p.gallery.map((g: unknown) => normalizeAssetPath(g, '')).filter(Boolean)
+      : existingSupa.gallery_json,
+    video_url: videoUrl,
+    description: String(p.description ?? existingSupa.description),
+    short_description: String(p.shortDescription ?? existingSupa.short_description),
+    ingredients: String(p.ingredients ?? existingSupa.ingredients),
+    sizes_json: Array.isArray(p.sizes) ? p.sizes : existingSupa.sizes_json,
+    colors_json: Array.isArray(p.colors) ? p.colors : existingSupa.colors_json,
+    is_featured: p.isFeatured !== undefined ? Boolean(p.isFeatured) : existingSupa.is_featured,
+    is_bestseller: p.isBestseller !== undefined ? Boolean(p.isBestseller) : existingSupa.is_bestseller,
+    is_new_arrival: p.isNewArrival !== undefined ? Boolean(p.isNewArrival) : existingSupa.is_new_arrival,
+    is_trending: p.isTrending !== undefined ? Boolean(p.isTrending) : existingSupa.is_trending,
+    is_special_offer: p.isSpecialOffer !== undefined ? Boolean(p.isSpecialOffer) : existingSupa.is_special_offer,
+    is_flash_sale: p.isFlashSale !== undefined ? Boolean(p.isFlashSale) : existingSupa.is_flash_sale,
+  };
+
+  const { data: updatedSupa, error: updateErr } = await supa
+    .from('products')
+    .update(updatePayload)
+    .eq('id', id)
+    .select('*')
+    .single();
+
+  if (updateErr) {
+    const formatted = formatSupabaseWriteError('Failed to update product in Supabase', updateErr);
+    return res.status(formatted.status).json({ error: formatted.error });
+  }
 
   db.prepare(`
     UPDATE products SET
@@ -1095,128 +1907,205 @@ router.put('/admin/products/:id', requireAdmin, (req, res) => {
       is_featured = ?, is_bestseller = ?, is_new_arrival = ?, is_trending = ?, is_special_offer = ?, is_flash_sale = ?
     WHERE id = ?
   `).run(
-    String(p.title ?? existing.title).trim(),
-    String(p.category ?? existing.category),
-    String(p.subcategory ?? existing.subcategory),
-    String(p.brand ?? existing.brand),
-    String(p.sku ?? existing.sku),
-    String(p.barcode ?? existing.barcode),
-    String(p.productType ?? existing.product_type),
-    Number(p.price ?? existing.price),
-    p.originalPrice !== undefined ? (p.originalPrice ? Number(p.originalPrice) : null) : existing.original_price,
-    p.stock !== undefined ? Math.max(0, Math.round(Number(p.stock))) : existing.stock,
-    p.lowStockThreshold !== undefined ? Math.max(1, Math.round(Number(p.lowStockThreshold))) : existing.low_stock_threshold,
-    image,
-    p.gallery ? JSON.stringify(p.gallery.filter(isSafeAssetOrHttpUrl)) : existing.gallery_json,
-    videoUrl,
-    String(p.description ?? existing.description),
-    String(p.shortDescription ?? existing.short_description),
-    String(p.ingredients ?? existing.ingredients),
-    p.sizes ? JSON.stringify(p.sizes) : existing.sizes_json,
-    p.colors ? JSON.stringify(p.colors) : existing.colors_json,
-    p.isFeatured !== undefined ? (p.isFeatured ? 1 : 0) : existing.is_featured,
-    p.isBestseller !== undefined ? (p.isBestseller ? 1 : 0) : existing.is_bestseller,
-    p.isNewArrival !== undefined ? (p.isNewArrival ? 1 : 0) : existing.is_new_arrival,
-    p.isTrending !== undefined ? (p.isTrending ? 1 : 0) : existing.is_trending,
-    p.isSpecialOffer !== undefined ? (p.isSpecialOffer ? 1 : 0) : existing.is_special_offer,
-    p.isFlashSale !== undefined ? (p.isFlashSale ? 1 : 0) : existing.is_flash_sale,
+    updatePayload.title,
+    updatePayload.category,
+    updatePayload.subcategory,
+    updatePayload.brand,
+    updatePayload.sku,
+    updatePayload.barcode,
+    updatePayload.product_type,
+    updatePayload.price,
+    updatePayload.original_price,
+    updatePayload.stock,
+    updatePayload.low_stock_threshold,
+    updatePayload.image,
+    JSON.stringify(updatePayload.gallery_json),
+    updatePayload.video_url,
+    updatePayload.description,
+    updatePayload.short_description,
+    updatePayload.ingredients,
+    JSON.stringify(updatePayload.sizes_json),
+    JSON.stringify(updatePayload.colors_json),
+    updatePayload.is_featured ? 1 : 0,
+    updatePayload.is_bestseller ? 1 : 0,
+    updatePayload.is_new_arrival ? 1 : 0,
+    updatePayload.is_trending ? 1 : 0,
+    updatePayload.is_special_offer ? 1 : 0,
+    updatePayload.is_flash_sale ? 1 : 0,
     id
   );
 
-  const updated = db.prepare('SELECT * FROM products WHERE id = ?').get(id) as unknown as ProductRow;
-  res.json(serializeProduct(updated));
+  res.json(serializeSupabaseProduct(updatedSupa));
 });
 
-router.delete('/admin/products/:id', requireAdmin, (req, res) => {
+router.delete('/admin/products/:id', requireAdmin, async (req: AuthenticatedRequest, res) => {
+  const { client: supa, hasAuthContext } = await getActiveSupabaseForUser(req.user);
+  if (!hasAuthContext) {
+    return res.status(401).json({ error: await getMissingSupabaseAuthError(req.user?.email) });
+  }
+  const { error } = await supa.from('products').delete().eq('id', req.params.id);
+  if (error) {
+    const formatted = formatSupabaseWriteError('Failed to delete product from Supabase', error);
+    return res.status(formatted.status).json({ error: formatted.error });
+  }
   db.prepare('DELETE FROM products WHERE id = ?').run(req.params.id);
   res.json({ ok: true });
 });
 
-router.post('/admin/products/bulk-import', requireAdmin, (req, res) => {
+router.post('/admin/products/bulk-import', requireAdmin, async (req: AuthenticatedRequest, res) => {
   const items = Array.isArray(req.body?.products) ? req.body.products : [];
   if (items.length === 0) {
     return res.status(400).json({ error: 'Provide a non-empty products array.' });
   }
-  const stmt = db.prepare(`
-    INSERT OR REPLACE INTO products (
-      id, title, subtitle, category, subcategory, brand, sku, barcode, product_type,
-      price, original_price, stock, low_stock_threshold, rating, reviews_count,
-      image, gallery_json, video_url, cta_label, description, short_description,
-      ingredients, specifications_json, sizes_json, colors_json, related_ids_json,
-      is_featured, is_bestseller, is_new_arrival, is_trending, is_special_offer, is_flash_sale, created_at
-    ) VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, 8, 4.8, 0, ?, ?, '', 'Add to Cart', ?, ?, ?, '[]', '["Regular Family Bundle","Large Value Bundle"]', '["Natural Botanical","Classical Glass Jar"]', '[]', ?, ?, ?, ?, ?, ?, ?)
-  `);
 
-  let imported = 0;
-  const now = new Date().toISOString();
-  for (const item of items) {
-    if (!item.title || !Number(item.price)) continue;
-    const id =
-      typeof item.id === 'string' && item.id.trim()
-        ? item.id.trim()
-        : `imp-${Date.now()}-${imported}`;
-    const img =
-      typeof item.image === 'string' && isSafeAssetOrHttpUrl(item.image)
-        ? item.image.trim()
-        : '/assets/extracted/best_1.png';
-    stmt.run(
-      id,
-      String(item.title).trim(),
-      String(item.category || 'herbs'),
-      String(item.subcategory || 'Unani Remedies'),
-      String(item.brand || 'Karar Matab Classical'),
-      String(item.sku || `KM-${id.toUpperCase()}`),
-      String(item.barcode || `8964${Math.floor(10000000 + Math.random() * 89999999)}`),
-      String(item.productType || 'physical'),
-      Number(item.price),
-      item.originalPrice ? Number(item.originalPrice) : null,
-      Math.max(0, Math.round(Number(item.stock ?? 20))),
-      img,
-      JSON.stringify([img]),
-      String(item.description || ''),
-      String(item.shortDescription || ''),
-      String(item.ingredients || 'Natural Unani Herbs'),
-      item.isFeatured ? 1 : 0,
-      item.isBestseller ? 1 : 0,
-      item.isNewArrival ? 1 : 0,
-      item.isTrending ? 1 : 0,
-      item.isSpecialOffer ? 1 : 0,
-      item.isFlashSale ? 1 : 0,
-      now
-    );
-    imported++;
+  const { client: supa, hasAuthContext } = await getActiveSupabaseForUser(req.user);
+  if (!hasAuthContext) {
+    return res.status(401).json({ error: await getMissingSupabaseAuthError(req.user?.email) });
   }
 
-  res.json({ imported });
+  const rowsToUpsert: any[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const price = toFiniteNumber(item?.price, 0);
+    if (!item?.title || price <= 0) continue;
+    const id =
+      typeof item.id === 'string' && item.id.trim()
+        ? item.id.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '-')
+        : `imp-${Date.now()}-${i}`;
+    const img = normalizeAssetPath(item.image, '/assets/extracted/best_1.png') || '/assets/extracted/best_1.png';
+    const orig = toFiniteNumber(item.originalPrice, 0);
+
+    rowsToUpsert.push({
+      id,
+      title: String(item.title).trim(),
+      subtitle: '',
+      category: String(item.category || 'herbs'),
+      subcategory: String(item.subcategory || 'Unani Remedies'),
+      brand: String(item.brand || 'Karar Matab Classical'),
+      sku: String(item.sku || `KM-${id.toUpperCase()}`),
+      barcode: String(item.barcode || `8964${Math.floor(10000000 + Math.random() * 89999999)}`),
+      product_type: String(item.productType || 'physical'),
+      price,
+      original_price: orig > 0 ? orig : null,
+      stock: Math.max(0, Math.round(toFiniteNumber(item.stock, 20))),
+      low_stock_threshold: 8,
+      rating: 4.8,
+      reviews_count: 0,
+      image: img,
+      gallery_json: [img],
+      video_url: '',
+      cta_label: 'Add to Cart',
+      description: String(item.description || ''),
+      short_description: String(item.shortDescription || ''),
+      ingredients: String(item.ingredients || 'Natural Unani Herbs'),
+      specifications_json: [],
+      sizes_json: ['Regular Family Bundle', 'Large Value Bundle'],
+      colors_json: ['Natural Botanical', 'Classical Glass Jar'],
+      related_ids_json: [],
+      is_featured: Boolean(item.isFeatured),
+      is_bestseller: Boolean(item.isBestseller),
+      is_new_arrival: Boolean(item.isNewArrival),
+      is_trending: Boolean(item.isTrending),
+      is_special_offer: Boolean(item.isSpecialOffer),
+      is_flash_sale: Boolean(item.isFlashSale),
+    });
+  }
+
+  if (rowsToUpsert.length === 0) {
+    return res.status(400).json({ error: 'No valid products found in import payload.' });
+  }
+
+  const { error } = await supa.from('products').upsert(rowsToUpsert, { onConflict: 'id' });
+  if (error) {
+    const formatted = formatSupabaseWriteError('Supabase bulk import failed', error);
+    return res.status(formatted.status).json({ error: formatted.error });
+  }
+
+  res.json({ imported: rowsToUpsert.length });
 });
 
-router.get('/admin/products/export', requireAdmin, (_req, res) => {
+router.get('/admin/products/export', requireAdmin, async (req: AuthenticatedRequest, res) => {
+  const { client: supa } = await getActiveSupabaseForUser(req.user);
+  const { data } = await supa.from('products').select('*').order('created_at', { ascending: true });
+  if (data && data.length > 0) {
+    return res.json({ products: data.map(serializeSupabaseProduct) });
+  }
   const rows = db.prepare('SELECT * FROM products ORDER BY rowid ASC').all() as unknown as ProductRow[];
   res.json({ products: rows.map(serializeProduct) });
 });
 
-router.put('/admin/orders/:trackingId/status', requireAdmin, (req, res) => {
-  const step = Math.min(3, Math.max(0, Math.round(Number(req.body?.statusStep))));
-  db.prepare('UPDATE orders SET status_step = ? WHERE tracking_id = ?').run(
-    step,
-    req.params.trackingId
-  );
+router.put('/admin/orders/:trackingId/status', requireAdmin, async (req: AuthenticatedRequest, res) => {
+  const step = Math.min(3, Math.max(0, Math.round(toFiniteNumber(req.body?.statusStep, 1))));
+  const { client: supa, hasAuthContext } = await getActiveSupabaseForUser(req.user);
+  if (!hasAuthContext) {
+    return res.status(401).json({ error: await getMissingSupabaseAuthError(req.user?.email) });
+  }
+  const { error } = await supa
+    .from('orders')
+    .update({ status_step: step })
+    .eq('tracking_id', req.params.trackingId);
+
+  if (error) {
+    const formatted = formatSupabaseWriteError('Failed to update order status in Supabase', error);
+    return res.status(formatted.status).json({ error: formatted.error });
+  }
+
+  db.prepare('UPDATE orders SET status_step = ? WHERE tracking_id = ?').run(step, req.params.trackingId);
   res.json({ ok: true, statusStep: step });
 });
 
-router.put('/admin/sections', requireAdmin, (req, res) => {
+router.put('/admin/sections', requireAdmin, async (req: AuthenticatedRequest, res) => {
   const sections = Array.isArray(req.body?.sections) ? req.body.sections : [];
-  const stmt = db.prepare(
-    'UPDATE homepage_sections SET title = ?, enabled = ?, sort_order = ? WHERE id = ?'
-  );
+  const { client: supa, hasAuthContext } = await getActiveSupabaseForUser(req.user);
+  if (!hasAuthContext) {
+    return res.status(401).json({ error: await getMissingSupabaseAuthError(req.user?.email) });
+  }
+
+  for (const s of sections) {
+    const { error } = await supa
+      .from('homepage_sections')
+      .update({
+        title: String(s.title),
+        enabled: Boolean(s.enabled),
+        sort_order: Number(s.sortOrder) || 0,
+      })
+      .eq('id', String(s.id));
+    if (error) {
+      const formatted = formatSupabaseWriteError('Failed to save sections to Supabase', error);
+      return res.status(formatted.status).json({ error: formatted.error });
+    }
+  }
+
+  const stmt = db.prepare('UPDATE homepage_sections SET title = ?, enabled = ?, sort_order = ? WHERE id = ?');
   for (const s of sections) {
     stmt.run(String(s.title), s.enabled ? 1 : 0, Number(s.sortOrder) || 0, String(s.id));
   }
   res.json({ ok: true });
 });
 
-router.put('/admin/settings', requireAdmin, (req, res) => {
+router.put('/admin/settings', requireAdmin, async (req: AuthenticatedRequest, res) => {
   const s = req.body || {};
+  const payload = {
+    store_name: String(s.storeName || 'Karar Matab'),
+    currency: ['PKR', 'USD', 'AED'].includes(s.currency) ? s.currency : 'PKR',
+    tax_rate: Math.max(0, toFiniteNumber(s.taxRate, 0)),
+    free_shipping_threshold: Math.max(0, toFiniteNumber(s.freeShippingThreshold, 2000)),
+    standard_shipping_fee: Math.max(0, toFiniteNumber(s.standardShippingFee, 200)),
+    express_shipping_fee: Math.max(0, toFiniteNumber(s.expressShippingFee, 350)),
+    announcement_text: String(s.announcementText || 'Free Delivery Over Rs. 2000 | 100% Pure Unani Herbal Care'),
+    flash_sale_ends_at: String(s.flashSaleEndsAt || new Date(Date.now() + 36 * 60 * 60 * 1000).toISOString()),
+  };
+
+  const { client: supa, hasAuthContext } = await getActiveSupabaseForUser(req.user);
+  if (!hasAuthContext) {
+    return res.status(401).json({ error: await getMissingSupabaseAuthError(req.user?.email) });
+  }
+  const { error } = await supa.from('store_settings').update(payload).eq('id', 1);
+  if (error) {
+    const formatted = formatSupabaseWriteError('Failed to save settings to Supabase', error);
+    return res.status(formatted.status).json({ error: formatted.error });
+  }
+
   db.prepare(`
     UPDATE store_settings SET
       store_name = ?, currency = ?, tax_rate = ?, free_shipping_threshold = ?,
@@ -1224,33 +2113,53 @@ router.put('/admin/settings', requireAdmin, (req, res) => {
       flash_sale_ends_at = ?
     WHERE id = 1
   `).run(
-    String(s.storeName || 'Karar Matab'),
-    ['PKR', 'USD', 'AED'].includes(s.currency) ? s.currency : 'PKR',
-    Math.max(0, Number(s.taxRate) || 0),
-    Math.max(0, Number(s.freeShippingThreshold) || 2000),
-    Math.max(0, Number(s.standardShippingFee) || 200),
-    Math.max(0, Number(s.expressShippingFee) || 350),
-    String(s.announcementText || 'Free Delivery Over Rs. 2000 | 100% Pure Unani Herbal Care'),
-    String(s.flashSaleEndsAt || new Date(Date.now() + 36 * 60 * 60 * 1000).toISOString())
+    payload.store_name,
+    payload.currency,
+    payload.tax_rate,
+    payload.free_shipping_threshold,
+    payload.standard_shipping_fee,
+    payload.express_shipping_fee,
+    payload.announcement_text,
+    payload.flash_sale_ends_at
   );
   res.json({ ok: true });
 });
 
-router.post('/admin/coupons', requireAdmin, (req, res) => {
+router.post('/admin/coupons', requireAdmin, async (req: AuthenticatedRequest, res) => {
   const code = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
   const type = ['percent', 'flat', 'freeship'].includes(req.body?.type) ? req.body.type : 'percent';
-  const value = Math.max(0, Number(req.body?.value) || 10);
+  const value = Math.max(0, toFiniteNumber(req.body?.value, 10));
   if (!code) return res.status(400).json({ error: 'Coupon code is required.' });
-  db.prepare('INSERT OR REPLACE INTO coupons (code, type, value, active) VALUES (?, ?, ?, 1)').run(
-    code,
-    type,
-    value
-  );
+
+  const { client: supa, hasAuthContext } = await getActiveSupabaseForUser(req.user);
+  if (!hasAuthContext) {
+    return res.status(401).json({ error: await getMissingSupabaseAuthError(req.user?.email) });
+  }
+  const { error } = await supa
+    .from('coupons')
+    .upsert({ code, type, value, active: true }, { onConflict: 'code' });
+
+  if (error) {
+    const formatted = formatSupabaseWriteError('Failed to save coupon to Supabase', error);
+    return res.status(formatted.status).json({ error: formatted.error });
+  }
+
+  db.prepare('INSERT OR REPLACE INTO coupons (code, type, value, active) VALUES (?, ?, ?, 1)').run(code, type, value);
   res.json({ code, type, value, active: true });
 });
 
-router.delete('/admin/coupons/:code', requireAdmin, (req, res) => {
-  db.prepare('DELETE FROM coupons WHERE code = ?').run(req.params.code.toUpperCase());
+router.delete('/admin/coupons/:code', requireAdmin, async (req: AuthenticatedRequest, res) => {
+  const code = req.params.code.toUpperCase();
+  const { client: supa, hasAuthContext } = await getActiveSupabaseForUser(req.user);
+  if (!hasAuthContext) {
+    return res.status(401).json({ error: await getMissingSupabaseAuthError(req.user?.email) });
+  }
+  const { error } = await supa.from('coupons').delete().eq('code', code);
+  if (error) {
+    const formatted = formatSupabaseWriteError('Failed to delete coupon from Supabase', error);
+    return res.status(formatted.status).json({ error: formatted.error });
+  }
+  db.prepare('DELETE FROM coupons WHERE code = ?').run(code);
   res.json({ ok: true });
 });
 
@@ -1268,16 +2177,14 @@ router.post('/ai/search', async (req, res) => {
     });
   }
 
-  const rows = db.prepare('SELECT id, title, category, subcategory, brand, price, description, ingredients FROM products').all() as Array<{
-    id: string;
-    title: string;
-    category: string;
-    subcategory: string;
-    brand: string;
-    price: number;
-    description: string;
-    ingredients: string;
-  }>;
+  const { data: supaRows } = await supabaseServer
+    .from('products')
+    .select('id, title, category, subcategory, brand, price, description, ingredients');
+
+  const rows =
+    supaRows && supaRows.length > 0
+      ? supaRows
+      : db.prepare('SELECT id, title, category, subcategory, brand, price, description, ingredients FROM products').all();
 
   try {
     const response = await ai.models.generateContent({
@@ -1333,7 +2240,14 @@ router.post('/ai/recommend', async (req, res) => {
     });
   }
 
-  const rows = db.prepare('SELECT id, title, category, price, ingredients, short_description FROM products').all();
+  const { data: supaRows } = await supabaseServer
+    .from('products')
+    .select('id, title, category, price, ingredients, short_description');
+
+  const rows =
+    supaRows && supaRows.length > 0
+      ? supaRows
+      : db.prepare('SELECT id, title, category, price, ingredients, short_description FROM products').all();
 
   try {
     const response = await ai.models.generateContent({
@@ -1370,14 +2284,23 @@ router.post('/ai/recommend', async (req, res) => {
   }
 });
 
+router.get('/health', async (_req, res) => {
+  const anonCheck = await supabaseServer.from('products').select('id').limit(1);
+  const serviceCheck = supabaseAdmin ? await checkSupabaseAdminHealth() : null;
+  res.json({
+    status: 'ok',
+    store: 'Karar Matab',
+    supabaseAnonOk: !anonCheck.error,
+    supabaseAnonError: anonCheck.error?.message || null,
+    hasServiceRoleKey: Boolean(supabaseAdmin),
+    supabaseServiceOk: serviceCheck ? serviceCheck.ok : null,
+    supabaseServiceError: serviceCheck?.error || null,
+  });
+});
+
 // Mount router on BOTH '/api' AND '/' so requests work with or without prefix
 app.use('/api', router);
 app.use(router);
-
-// Health check endpoint
-app.get('/health', (_req, res) => {
-  res.json({ status: 'ok', store: 'Karar Matab' });
-});
 
 // Centralized error handler to prevent unhandled crashes
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {

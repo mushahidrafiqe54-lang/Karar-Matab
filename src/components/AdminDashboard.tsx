@@ -14,6 +14,9 @@ import {
   AlertTriangle,
   Tag,
   LogOut,
+  Loader2,
+  AlertCircle,
+  CheckCircle2,
 } from 'lucide-react';
 import { AdminLoginScreen } from './AdminLoginScreen';
 import {
@@ -65,6 +68,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Product Form State
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [savingProduct, setSavingProduct] = useState(false);
+  const [productFormNotice, setProductFormNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [prodForm, setProdForm] = useState({
     title: '',
     category: 'immunity',
@@ -73,9 +78,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     sku: '',
     barcode: '',
     productType: 'physical' as ProductType,
-    price: 999,
-    originalPrice: 1299,
-    stock: 25,
+    price: 999 as number | '',
+    originalPrice: 1299 as number | '',
+    stock: 25 as number | '',
     lowStockThreshold: 8,
     image: '/assets/extracted/best_1.png',
     videoUrl: '',
@@ -100,7 +105,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [sectionDrafts, setSectionDrafts] = useState<HomepageSectionConfig[]>(sections);
   const [settingsDraft, setSettingsDraft] = useState<StoreSettings>(settings);
   const [newCoupon, setNewCoupon] = useState({ code: '', type: 'percent' as 'percent' | 'flat' | 'freeship', value: 15 });
-  const [saveBanner, setSaveBanner] = useState<string | null>(null);
+  const [saveBanner, setSaveBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
     setSectionDrafts(sections);
@@ -119,15 +124,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const loadAdminOverview = useCallback(async () => {
     if (!session?.token || session.role !== 'admin') return;
-    const resp = await fetch('/api/admin/overview', {
-      headers: { Authorization: `Bearer ${session.token}` },
-    });
-    if (resp.ok) {
-      const data = await resp.json();
-      setMetrics(data.metrics);
-      setLowStockProducts(data.lowStockProducts || []);
-      setOrders(data.orders || []);
-      setCoupons(data.coupons || []);
+    try {
+      const resp = await fetch('/api/admin/overview', {
+        headers: { Authorization: `Bearer ${session.token}` },
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        setMetrics(data.metrics);
+        setLowStockProducts(data.lowStockProducts || []);
+        setOrders(data.orders || []);
+        setCoupons(data.coupons || []);
+      } else if (resp.status === 401 || resp.status === 403) {
+        setSaveBanner({
+          type: 'error',
+          text: 'Admin session expired. Please click Sign Out and sign in again.',
+        });
+      }
+    } catch {
+      // ignore transient network check
     }
   }, [session?.token, session?.role]);
 
@@ -167,38 +181,104 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!session?.token) return;
+    setProductFormNotice(null);
+    setSaveBanner(null);
+
+    if (!session?.token) {
+      const msg = 'Admin session missing or expired. Please sign out and sign in again.';
+      setProductFormNotice({ type: 'error', text: msg });
+      setSaveBanner({ type: 'error', text: msg });
+      return;
+    }
+
+    const cleanTitle = prodForm.title.trim();
+    const numericPrice = Number(prodForm.price);
+    if (!cleanTitle) {
+      setProductFormNotice({ type: 'error', text: 'Please enter a Product Name.' });
+      return;
+    }
+    if (!Number.isFinite(numericPrice) || numericPrice <= 0) {
+      setProductFormNotice({ type: 'error', text: 'Please enter a valid Sale Price greater than 0.' });
+      return;
+    }
+
+    const rawImg = prodForm.image.trim();
+    const normalizedImage = rawImg
+      ? rawImg.startsWith('assets/')
+        ? `/${rawImg}`
+        : rawImg
+      : '/assets/extracted/best_1.png';
+
+    const numericOriginal = Number(prodForm.originalPrice);
+    const numericStock = Number(prodForm.stock);
+
     const payload = {
       ...prodForm,
+      title: cleanTitle,
+      price: numericPrice,
+      originalPrice: Number.isFinite(numericOriginal) && numericOriginal > 0 ? numericOriginal : 0,
+      stock: Number.isFinite(numericStock) && numericStock >= 0 ? Math.round(numericStock) : 20,
+      image: normalizedImage,
       sizes: prodForm.sizes.split(',').map((s) => s.trim()).filter(Boolean),
       colors: prodForm.colors.split(',').map((s) => s.trim()).filter(Boolean),
     };
+
     const url = editingId ? `/api/admin/products/${editingId}` : '/api/admin/products';
     const method = editingId ? 'PUT' : 'POST';
-    const resp = await fetch(url, {
-      method,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${session.token}`,
-      },
-      body: JSON.stringify(payload),
-    });
-    if (resp.ok) {
+    const wasEditing = Boolean(editingId);
+
+    setSavingProduct(true);
+    try {
+      const resp = await fetch(url, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const respData = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        const msg = respData.error || `Could not save product (HTTP ${resp.status}).`;
+        setProductFormNotice({ type: 'error', text: msg });
+        setSaveBanner({ type: 'error', text: msg });
+        return;
+      }
+
       resetProdForm();
-      await onRefreshStorefront();
-      await loadAdminOverview();
-      setSaveBanner(editingId ? 'Product updated in database!' : 'New product published to store!');
+      const successMsg = wasEditing
+        ? 'Product updated in Supabase!'
+        : 'New product published to store & Supabase!';
+      setProductFormNotice({ type: 'success', text: successMsg });
+      setSaveBanner({ type: 'success', text: successMsg });
+      await Promise.all([onRefreshStorefront(), loadAdminOverview()]);
+    } catch {
+      const msg = 'Network error while saving product. Please check your connection and try again.';
+      setProductFormNotice({ type: 'error', text: msg });
+      setSaveBanner({ type: 'error', text: msg });
+    } finally {
+      setSavingProduct(false);
     }
   };
 
   const handleDeleteProduct = async (id: string) => {
     if (!session?.token) return;
-    await fetch(`/api/admin/products/${id}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${session.token}` },
-    });
-    await onRefreshStorefront();
-    await loadAdminOverview();
+    try {
+      const resp = await fetch(`/api/admin/products/${id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${session.token}` },
+      });
+      if (!resp.ok) {
+        const errData = await resp.json().catch(() => ({}));
+        setSaveBanner({ type: 'error', text: errData.error || 'Could not delete product.' });
+        return;
+      }
+      await Promise.all([onRefreshStorefront(), loadAdminOverview()]);
+      setSaveBanner({ type: 'success', text: 'Product removed from store & Supabase!' });
+    } catch {
+      setSaveBanner({ type: 'error', text: 'Network error while deleting product.' });
+    }
   };
 
   const handleBulkImport = async () => {
@@ -219,8 +299,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       if (resp.ok) {
         setBulkStatus(`Imported ${data.imported} products successfully!`);
         setBulkText('');
-        await onRefreshStorefront();
-        await loadAdminOverview();
+        await Promise.all([onRefreshStorefront(), loadAdminOverview()]);
       } else {
         setBulkStatus(data.error || 'Import failed.');
       }
@@ -247,60 +326,97 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleUpdateOrderStatus = async (trackingId: string, statusStep: number) => {
     if (!session?.token) return;
-    await fetch(`/api/admin/orders/${trackingId}/status`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${session.token}`,
-      },
-      body: JSON.stringify({ statusStep }),
-    });
-    loadAdminOverview();
+    try {
+      const resp = await fetch(`/api/admin/orders/${trackingId}/status`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.token}`,
+        },
+        body: JSON.stringify({ statusStep }),
+      });
+      if (!resp.ok) {
+        const errData = await resp.json().catch(() => ({}));
+        setSaveBanner({ type: 'error', text: errData.error || 'Could not update order status.' });
+        return;
+      }
+      await loadAdminOverview();
+      setSaveBanner({ type: 'success', text: `Order ${trackingId} status updated in Supabase!` });
+    } catch {
+      setSaveBanner({ type: 'error', text: 'Network error while updating order status.' });
+    }
   };
 
   const handleSaveSections = async () => {
     if (!session?.token) return;
-    await fetch('/api/admin/sections', {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${session.token}`,
-      },
-      body: JSON.stringify({ sections: sectionDrafts }),
-    });
-    await onRefreshStorefront();
-    setSaveBanner('Homepage sections updated!');
+    try {
+      const resp = await fetch('/api/admin/sections', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.token}`,
+        },
+        body: JSON.stringify({ sections: sectionDrafts }),
+      });
+      if (!resp.ok) {
+        const errData = await resp.json().catch(() => ({}));
+        setSaveBanner({ type: 'error', text: errData.error || 'Could not save homepage sections.' });
+        return;
+      }
+      await onRefreshStorefront();
+      setSaveBanner({ type: 'success', text: 'Homepage sections saved & published live!' });
+    } catch {
+      setSaveBanner({ type: 'error', text: 'Network error while saving homepage sections.' });
+    }
   };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!session?.token) return;
-    await fetch('/api/admin/settings', {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${session.token}`,
-      },
-      body: JSON.stringify(settingsDraft),
-    });
-    await onRefreshStorefront();
-    setSaveBanner('Store configuration & currency saved!');
+    try {
+      const resp = await fetch('/api/admin/settings', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.token}`,
+        },
+        body: JSON.stringify(settingsDraft),
+      });
+      if (!resp.ok) {
+        const errData = await resp.json().catch(() => ({}));
+        setSaveBanner({ type: 'error', text: errData.error || 'Could not save store settings.' });
+        return;
+      }
+      await onRefreshStorefront();
+      setSaveBanner({ type: 'success', text: 'Store configuration & currency saved live!' });
+    } catch {
+      setSaveBanner({ type: 'error', text: 'Network error while saving store settings.' });
+    }
   };
 
   const handleAddCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!session?.token || !newCoupon.code.trim()) return;
-    await fetch('/api/admin/coupons', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${session.token}`,
-      },
-      body: JSON.stringify(newCoupon),
-    });
-    setNewCoupon({ code: '', type: 'percent', value: 15 });
-    await onRefreshStorefront();
-    await loadAdminOverview();
+    try {
+      const resp = await fetch('/api/admin/coupons', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.token}`,
+        },
+        body: JSON.stringify(newCoupon),
+      });
+      if (!resp.ok) {
+        const errData = await resp.json().catch(() => ({}));
+        setSaveBanner({ type: 'error', text: errData.error || 'Could not create coupon.' });
+        return;
+      }
+      setNewCoupon({ code: '', type: 'percent', value: 15 });
+      await Promise.all([onRefreshStorefront(), loadAdminOverview()]);
+      setSaveBanner({ type: 'success', text: 'Coupon saved live to Supabase!' });
+    } catch {
+      setSaveBanner({ type: 'error', text: 'Network error while creating coupon.' });
+    }
   };
 
   const isAdmin = session?.role === 'admin';
@@ -358,8 +474,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </p>
               </div>
               {saveBanner && (
-                <span className="rounded-full bg-[#EFF9EE] px-4 py-1.5 text-xs font-bold text-[#024414]">
-                  {saveBanner}
+                <span
+                  className={`rounded-full px-4 py-1.5 text-xs font-bold ${
+                    saveBanner.type === 'error'
+                      ? 'border border-red-200 bg-red-50 text-red-700'
+                      : 'bg-[#EFF9EE] text-[#024414]'
+                  }`}
+                >
+                  {saveBanner.text}
                 </span>
               )}
             </div>
@@ -455,6 +577,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 {/* Product Add/Edit Form */}
                 <form
                   onSubmit={handleSaveProduct}
+                  noValidate
                   className="lg:col-span-5 rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-[#FAFAFA] dark:bg-[#101E13] p-5 space-y-3"
                 >
                   <div className="flex items-center justify-between">
@@ -464,7 +587,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     {editingId && (
                       <button
                         type="button"
-                        onClick={resetProdForm}
+                        onClick={() => {
+                          resetProdForm();
+                          setProductFormNotice(null);
+                        }}
                         className="text-xs font-bold text-[#0AA725]"
                       >
                         Cancel Edit
@@ -549,7 +675,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         required
                         min={1}
                         value={prodForm.price}
-                        onChange={(e) => setProdForm({ ...prodForm, price: Number(e.target.value) })}
+                        onChange={(e) =>
+                          setProdForm({
+                            ...prodForm,
+                            price: e.target.value === '' ? '' : Number(e.target.value),
+                          })
+                        }
                         className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-2.5 py-1.5 text-xs"
                       />
                     </div>
@@ -560,7 +691,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         min={0}
                         value={prodForm.originalPrice}
                         onChange={(e) =>
-                          setProdForm({ ...prodForm, originalPrice: Number(e.target.value) })
+                          setProdForm({
+                            ...prodForm,
+                            originalPrice: e.target.value === '' ? '' : Number(e.target.value),
+                          })
                         }
                         className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-2.5 py-1.5 text-xs"
                       />
@@ -571,7 +705,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         type="number"
                         min={0}
                         value={prodForm.stock}
-                        onChange={(e) => setProdForm({ ...prodForm, stock: Number(e.target.value) })}
+                        onChange={(e) =>
+                          setProdForm({
+                            ...prodForm,
+                            stock: e.target.value === '' ? '' : Number(e.target.value),
+                          })
+                        }
                         className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-2.5 py-1.5 text-xs"
                       />
                     </div>
@@ -628,12 +767,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     ))}
                   </div>
 
+                  {productFormNotice && (
+                    <div
+                      role="alert"
+                      className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs font-semibold ${
+                        productFormNotice.type === 'error'
+                          ? 'border-red-200 bg-red-50 text-red-700'
+                          : 'border-emerald-200 bg-[#EFF9EE] text-[#024414]'
+                      }`}
+                    >
+                      {productFormNotice.type === 'error' ? (
+                        <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                      ) : (
+                        <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+                      )}
+                      <span>{productFormNotice.text}</span>
+                    </div>
+                  )}
+
                   <button
                     type="submit"
-                    className="btn-sheen inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#024414] py-2.5 text-xs font-extrabold text-white"
+                    disabled={savingProduct}
+                    className="btn-sheen inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#024414] py-2.5 text-xs font-extrabold text-white transition-opacity hover:bg-[#03581b] disabled:cursor-not-allowed disabled:opacity-65"
                   >
-                    <Plus className="h-4 w-4" />
-                    {editingId ? 'Save Changes' : 'Add Product'}
+                    {savingProduct ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>{editingId ? 'Saving Changes...' : 'Adding Product...'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="h-4 w-4" />
+                        <span>{editingId ? 'Save Changes' : 'Add Product'}</span>
+                      </>
+                    )}
                   </button>
 
                   {/* Bulk Import / Export */}
@@ -703,6 +870,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           type="button"
                           onClick={() => {
                             setEditingId(prod.id);
+                            setProductFormNotice(null);
                             setProdForm({
                               title: prod.title,
                               category: prod.category,
@@ -1004,11 +1172,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           type="button"
                           onClick={async () => {
                             if (!session?.token) return;
-                            await fetch(`/api/admin/coupons/${c.code}`, {
-                              method: 'DELETE',
-                              headers: { Authorization: `Bearer ${session.token}` },
-                            });
-                            loadAdminOverview();
+                            try {
+                              const resp = await fetch(`/api/admin/coupons/${c.code}`, {
+                                method: 'DELETE',
+                                headers: { Authorization: `Bearer ${session.token}` },
+                              });
+                              if (resp.ok) {
+                                await Promise.all([onRefreshStorefront(), loadAdminOverview()]);
+                                setSaveBanner({ type: 'success', text: 'Coupon deleted from Supabase!' });
+                              } else {
+                                const errData = await resp.json().catch(() => ({}));
+                                setSaveBanner({ type: 'error', text: errData.error || 'Could not delete coupon.' });
+                              }
+                            } catch {
+                              setSaveBanner({ type: 'error', text: 'Network error while deleting coupon.' });
+                            }
                           }}
                           className="text-red-600 hover:underline font-semibold"
                         >

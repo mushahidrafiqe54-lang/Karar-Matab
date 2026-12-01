@@ -360,7 +360,7 @@ BEGIN
     COALESCE(NULLIF(TRIM(NEW.raw_user_meta_data->>'name'), ''), split_part(NEW.email, '@', 1)),
     COALESCE(NEW.raw_user_meta_data->>'phone', ''),
     CASE
-      WHEN LOWER(TRIM(NEW.email)) = 'abdullahwev6@email.com' THEN 'admin'
+      WHEN LOWER(TRIM(NEW.email)) IN ('abdullahwev6@email.com', 'abdullahwev6@gmail.com') THEN 'admin'
       ELSE 'customer'
     END
   )
@@ -369,7 +369,7 @@ BEGIN
     name = COALESCE(NULLIF(EXCLUDED.name, ''), public.users.name),
     phone = COALESCE(NULLIF(EXCLUDED.phone, ''), public.users.phone),
     role = CASE
-      WHEN LOWER(TRIM(EXCLUDED.email)) = 'abdullahwev6@email.com' THEN 'admin'
+      WHEN LOWER(TRIM(EXCLUDED.email)) IN ('abdullahwev6@email.com', 'abdullahwev6@gmail.com') THEN 'admin'
       ELSE public.users.role
     END;
   RETURN NEW;
@@ -531,6 +531,58 @@ AS $$
     '__unmatched_cart_session__'
   );
 $$;
+
+-- J. Public-safe check if an Admin account has already been configured (returns boolean only)
+CREATE OR REPLACE FUNCTION public.get_admin_status()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT (
+    EXISTS (SELECT 1 FROM public.users WHERE role = 'admin')
+    OR EXISTS (SELECT 1 FROM public.admin_config WHERE id = 1 AND COALESCE(passcode_hash, '') <> '')
+  );
+$$;
+
+GRANT EXECUTE ON FUNCTION public.get_admin_status() TO anon, authenticated;
+
+-- K. Automatically decrement product stock in Supabase whenever an order is placed
+CREATE OR REPLACE FUNCTION public.decrement_stock_on_order()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_item JSONB;
+  v_id TEXT;
+  v_qty INTEGER;
+BEGIN
+  IF NEW.items_json IS NULL OR jsonb_typeof(NEW.items_json) <> 'array' THEN
+    RETURN NEW;
+  END IF;
+
+  FOR v_item IN SELECT * FROM jsonb_array_elements(NEW.items_json)
+  LOOP
+    v_id := COALESCE(v_item->>'id', '');
+    v_qty := GREATEST(1, COALESCE((v_item->>'quantity')::INTEGER, 1));
+    IF v_id <> '' THEN
+      UPDATE public.products
+      SET stock = GREATEST(0, stock - v_qty)
+      WHERE id = v_id;
+    END IF;
+  END LOOP;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_orders_decrement_stock ON public.orders;
+CREATE TRIGGER trg_orders_decrement_stock
+  AFTER INSERT ON public.orders
+  FOR EACH ROW EXECUTE PROCEDURE public.decrement_stock_on_order();
 
 -- ==============================================================================
 -- 6. AUDITED ROW LEVEL SECURITY (RLS) POLICIES (Explicit anon & authenticated)
@@ -769,6 +821,18 @@ END $$;
 INSERT INTO public.admin_config (id, admin_email, passcode_hash, claimed_at, reset_token_hash, reset_expires_at)
 VALUES (1, 'abdullahwev6@email.com', '', '', '', 0)
 ON CONFLICT (id) DO UPDATE SET admin_email = EXCLUDED.admin_email;
+
+-- Ensure pre-existing Auth admin account is promoted in public.users
+INSERT INTO public.users (id, email, name, phone, role)
+SELECT
+  au.id,
+  LOWER(TRIM(au.email)),
+  COALESCE(NULLIF(TRIM(au.raw_user_meta_data->>'name'), ''), 'Karar Matab Admin'),
+  COALESCE(au.raw_user_meta_data->>'phone', ''),
+  'admin'
+FROM auth.users au
+WHERE LOWER(TRIM(au.email)) IN ('abdullahwev6@email.com', 'abdullahwev6@gmail.com')
+ON CONFLICT (id) DO UPDATE SET role = 'admin';
 
 INSERT INTO public.store_settings (id, store_name, currency, tax_rate, free_shipping_threshold, standard_shipping_fee, express_shipping_fee, announcement_text, flash_sale_ends_at)
 VALUES (
@@ -1106,6 +1170,25 @@ ON CONFLICT (id) DO NOTHING;
 SELECT setval(pg_get_serial_sequence('public.addresses', 'id'), COALESCE(max(id), 1)) FROM public.addresses;
 SELECT setval(pg_get_serial_sequence('public.orders', 'id'), COALESCE(max(id), 1)) FROM public.orders;
 SELECT setval(pg_get_serial_sequence('public.reviews', 'id'), COALESCE(max(id), 1)) FROM public.reviews;
+
+-- ==============================================================================
+-- 8. ENABLE SUPABASE REALTIME FOR LIVE ADMIN -> STOREFRONT UPDATES
+-- ==============================================================================
+DO $$
+DECLARE
+  tbl TEXT;
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+    FOREACH tbl IN ARRAY ARRAY['products', 'homepage_sections', 'store_settings', 'coupons', 'reviews']
+    LOOP
+      BEGIN
+        EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', tbl);
+      EXCEPTION WHEN duplicate_object THEN
+        NULL;
+      END;
+    END LOOP;
+  END IF;
+END $$;
 
 -- ==============================================================================
 -- END OF SCRIPT — KARAR MATAB SUPABASE SCHEMA READY

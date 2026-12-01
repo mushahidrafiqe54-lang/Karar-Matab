@@ -30,7 +30,7 @@ interface CustomerDashboardProps {
   onBackHome: () => void;
   onQuickView: (prod: StoreProduct) => void;
   onAddToCart: (prod: StoreProduct, openCart?: boolean) => void;
-  onOpenTrackModal: () => void;
+  onOpenTrackModal: (trackingId?: string) => void;
   onAddressesUpdated: (addrs: SavedAddress[]) => void;
 }
 
@@ -373,7 +373,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
                         </span>
                         <button
                           type="button"
-                          onClick={onOpenTrackModal}
+                          onClick={() => onOpenTrackModal(ord.trackingId)}
                           className="rounded-lg bg-[#EFF9EE] px-3 py-1.5 text-xs font-bold text-[#024414] hover:bg-[#024414] hover:text-white transition-colors"
                         >
                           Track Order

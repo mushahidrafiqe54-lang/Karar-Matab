@@ -26,43 +26,80 @@ interface TrackModalProps {
   isOpen: boolean;
   onClose: () => void;
   orders: OrderRecord[];
+  initialTrackingId?: string | null;
 }
 
-export const TrackPackageModal: React.FC<TrackModalProps> = ({ isOpen, onClose, orders }) => {
+export const TrackPackageModal: React.FC<TrackModalProps> = ({
+  isOpen,
+  onClose,
+  orders,
+  initialTrackingId,
+}) => {
   const [query, setQuery] = useState('KM-10428');
   const [searchedId, setSearchedId] = useState('KM-10428');
   const [remoteOrder, setRemoteOrder] = useState<OrderRecord | null>(null);
   const [lookupMsg, setLookupMsg] = useState<string | null>(null);
+  const [isSearching, setIsSearching] = useState(false);
 
-  const localMatched = orders.find(
-    (o) => o.trackingId.toLowerCase() === searchedId.trim().toLowerCase()
-  );
-  const matchedOrder = localMatched || remoteOrder;
+  const localMatched = searchedId
+    ? orders.find((o) => o.trackingId.toLowerCase() === searchedId.trim().toLowerCase())
+    : undefined;
+  const matchedOrder = remoteOrder || localMatched || null;
 
   const handleTrackSearch = async (targetId: string) => {
-    const clean = targetId.trim().toUpperCase();
+    const clean = targetId.trim().replace(/^#/, '').toUpperCase();
     setSearchedId(clean);
     setLookupMsg(null);
-    if (orders.some((o) => o.trackingId.toUpperCase() === clean)) {
+    if (!clean) {
       setRemoteOrder(null);
+      setLookupMsg('Please enter a Tracking ID (e.g. KM-10428).');
       return;
     }
+
+    setIsSearching(true);
     try {
-      const resp = await fetch(`/api/orders/track/${encodeURIComponent(clean)}`);
+      const resp = await fetch(`/api/orders/track/${encodeURIComponent(clean)}`, {
+        cache: 'no-store',
+      });
       if (resp.ok) {
         const data = await resp.json();
         setRemoteOrder(data);
+        setLookupMsg(null);
       } else {
         setRemoteOrder(null);
-        setLookupMsg('No matching order found in database.');
+        const hasLocal = orders.some((o) => o.trackingId.toUpperCase() === clean);
+        if (!hasLocal) {
+          setLookupMsg(`No matching order found for "${clean}".`);
+        }
       }
     } catch {
-      setLookupMsg('Unable to check remote order status.');
+      const hasLocal = orders.some((o) => o.trackingId.toUpperCase() === clean);
+      if (!hasLocal) {
+        setLookupMsg('Unable to check order status right now. Please try again.');
+      }
+    } finally {
+      setIsSearching(false);
     }
   };
 
-  const steps = ['Order Confirmed', 'Herbal Lab Packed', 'In Transit', 'Delivered'];
-  const activeStep = matchedOrder ? matchedOrder.statusStep : 2;
+  useEffect(() => {
+    if (!isOpen) return;
+    const initialId = initialTrackingId || orders[0]?.trackingId || 'KM-10428';
+    setQuery(initialId);
+    handleTrackSearch(initialId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, initialTrackingId]);
+
+  const stepDetails = [
+    { label: 'Order Confirmed', note: 'Order received & verified by Karar Matab' },
+    { label: 'Herbal Lab Packed', note: 'Fresh remedies packed & sealed for dispatch' },
+    { label: 'In Transit', note: 'Dispatched via Karar Express COD courier' },
+    { label: 'Delivered', note: 'Package delivered to shipping address' },
+  ];
+  const activeStep = matchedOrder
+    ? Math.max(0, Math.min(stepDetails.length - 1, Number(matchedOrder.statusStep ?? 0)))
+    : -1;
+  const orderItems = Array.isArray(matchedOrder?.items) ? matchedOrder.items : [];
 
   return (
     <AnimatePresence>
@@ -82,9 +119,9 @@ export const TrackPackageModal: React.FC<TrackModalProps> = ({ isOpen, onClose, 
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 8 }}
             transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-            className="w-full max-w-md rounded-xl bg-white dark:bg-[#0D2112] shadow-2xl overflow-hidden border border-transparent dark:border-emerald-900"
+            className="w-full max-w-md max-h-[90vh] flex flex-col rounded-xl bg-white dark:bg-[#0D2112] shadow-2xl overflow-hidden border border-transparent dark:border-emerald-900"
           >
-            <div className="flex items-center justify-between bg-[#023F12] px-5 py-3.5 text-white">
+            <div className="flex items-center justify-between bg-[#023F12] px-5 py-3.5 text-white shrink-0">
               <div className="flex items-center gap-2">
                 <PackageCheck className="h-5 w-5 text-[#FCE014]" />
                 <h3 className="text-base font-bold">Track My Package</h3>
@@ -98,8 +135,9 @@ export const TrackPackageModal: React.FC<TrackModalProps> = ({ isOpen, onClose, 
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <div className="p-5">
+            <div className="p-5 overflow-y-auto">
               <form
+                noValidate
                 onSubmit={(e) => {
                   e.preventDefault();
                   handleTrackSearch(query);
@@ -109,15 +147,24 @@ export const TrackPackageModal: React.FC<TrackModalProps> = ({ isOpen, onClose, 
                 <input
                   type="text"
                   value={query}
-                  onChange={(e) => setQuery(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setQuery(val);
+                    if (!val.trim()) {
+                      setRemoteOrder(null);
+                      setSearchedId('');
+                      setLookupMsg(null);
+                    }
+                  }}
                   placeholder="Enter Tracking ID (e.g. KM-10428)"
                   className="flex-1 rounded-md border border-gray-300 dark:border-emerald-800 dark:bg-[#06140A] dark:text-white px-3 py-2 text-sm focus:border-[#0AA725] focus:outline-none"
                 />
                 <button
                   type="submit"
-                  className="rounded-md bg-[#0AA725] px-4 py-2 text-sm font-bold text-white hover:bg-[#098d20]"
+                  disabled={isSearching}
+                  className="rounded-md bg-[#0AA725] px-4 py-2 text-sm font-bold text-white hover:bg-[#098d20] disabled:opacity-60 cursor-pointer"
                 >
-                  Track
+                  {isSearching ? 'Tracking...' : 'Track'}
                 </button>
               </form>
 
@@ -148,26 +195,50 @@ export const TrackPackageModal: React.FC<TrackModalProps> = ({ isOpen, onClose, 
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-gray-500 dark:text-emerald-200/70">Tracking Number</span>
                   <span className="font-bold text-[#023F12] dark:text-[#FACC15] tabular-nums">
-                    {matchedOrder ? matchedOrder.trackingId : searchedId || 'KM-10428'}
+                    {matchedOrder ? matchedOrder.trackingId : searchedId || '—'}
                   </span>
                 </div>
                 {matchedOrder && (
-                  <div className="mt-1 flex items-center justify-between text-xs">
-                    <span className="font-semibold text-gray-500 dark:text-emerald-200/70">Customer</span>
-                    <span className="font-semibold text-gray-800 dark:text-white">{matchedOrder.customerName}</span>
-                  </div>
+                  <>
+                    <div className="mt-1.5 flex items-center justify-between text-xs">
+                      <span className="font-semibold text-gray-500 dark:text-emerald-200/70">Customer</span>
+                      <span className="font-semibold text-gray-800 dark:text-white">{matchedOrder.customerName}</span>
+                    </div>
+                    {matchedOrder.createdAt && (
+                      <div className="mt-1.5 flex items-center justify-between text-xs">
+                        <span className="font-semibold text-gray-500 dark:text-emerald-200/70">Order Date</span>
+                        <span className="font-semibold text-gray-800 dark:text-emerald-100">{matchedOrder.createdAt}</span>
+                      </div>
+                    )}
+                    {matchedOrder.address && (
+                      <div className="mt-1.5 flex items-start justify-between gap-4 text-xs">
+                        <span className="font-semibold text-gray-500 dark:text-emerald-200/70 shrink-0">Delivery To</span>
+                        <span className="font-semibold text-gray-800 dark:text-emerald-100 text-right">{matchedOrder.address}</span>
+                      </div>
+                    )}
+                    <div className="mt-1.5 flex items-center justify-between text-xs">
+                      <span className="font-semibold text-gray-500 dark:text-emerald-200/70">Status</span>
+                      <span className="font-bold text-[#0AA725]">{stepDetails[activeStep]?.label}</span>
+                    </div>
+                  </>
                 )}
-                <div className="mt-1 flex items-center justify-between text-xs">
+                <div className="mt-1.5 flex items-center justify-between text-xs">
                   <span className="font-semibold text-gray-500 dark:text-emerald-200/70">Courier</span>
                   <span className="font-semibold text-gray-800 dark:text-emerald-100">Karar Express COD</span>
                 </div>
-                <div className="mt-4 space-y-2.5">
-                  {steps.map((step, idx) => {
-                    const done = idx <= activeStep;
+
+                {/* Full Tracking Timeline History */}
+                <div className="mt-4 border-t border-gray-200 dark:border-emerald-900 pt-3 space-y-2.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-gray-500 dark:text-emerald-200/70">
+                    Order History & Timeline
+                  </p>
+                  {stepDetails.map((step, idx) => {
+                    const done = activeStep >= 0 && idx <= activeStep;
+                    const isCurrent = activeStep >= 0 && idx === activeStep;
                     return (
-                      <div key={step} className="flex items-center gap-3">
+                      <div key={step.label} className="flex items-start gap-3">
                         <span
-                          className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ${
+                          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
                             done
                               ? 'bg-[#0AA725] text-white'
                               : 'border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0D2112] text-gray-400'
@@ -175,17 +246,82 @@ export const TrackPackageModal: React.FC<TrackModalProps> = ({ isOpen, onClose, 
                         >
                           {done ? <Check className="h-3 w-3" /> : idx + 1}
                         </span>
-                        <span
-                          className={`text-xs ${
-                            done ? 'font-bold text-[#023F12] dark:text-[#86EFAC]' : 'text-gray-400'
-                          }`}
-                        >
-                          {step}
-                        </span>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`text-xs ${
+                                done ? 'font-bold text-[#023F12] dark:text-[#86EFAC]' : 'text-gray-400'
+                              }`}
+                            >
+                              {step.label}
+                            </span>
+                            <span
+                              className={`text-[10px] font-semibold ${
+                                isCurrent
+                                  ? 'text-[#0AA725]'
+                                  : done
+                                  ? 'text-gray-500 dark:text-emerald-200/70'
+                                  : 'text-gray-400'
+                              }`}
+                            >
+                              {isCurrent ? 'Current' : done ? 'Completed' : 'Pending'}
+                            </span>
+                          </div>
+                          {done && (
+                            <p className="text-[11px] text-gray-500 dark:text-emerald-200/70">
+                              {step.note}
+                            </p>
+                          )}
+                        </div>
                       </div>
                     );
                   })}
                 </div>
+
+                {/* Ordered Items History */}
+                {matchedOrder && orderItems.length > 0 && (
+                  <div className="mt-4 border-t border-gray-200 dark:border-emerald-900 pt-3">
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-gray-500 dark:text-emerald-200/70 mb-2">
+                      Ordered Items ({orderItems.length})
+                    </p>
+                    <div className="space-y-2 max-h-36 overflow-y-auto pr-1">
+                      {orderItems.map((item, idx) => (
+                        <div
+                          key={`${item.id || item.title}-${idx}`}
+                          className="flex items-center justify-between gap-2.5 text-xs"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            {item.image && (
+                              <img
+                                src={item.image}
+                                alt={item.title}
+                                className="h-8 w-8 rounded object-cover border border-gray-200 dark:border-emerald-800 shrink-0"
+                              />
+                            )}
+                            <div className="min-w-0">
+                              <p className="font-semibold text-gray-800 dark:text-white truncate">
+                                {item.title}
+                              </p>
+                              <p className="text-[11px] text-gray-500 dark:text-emerald-200/70">
+                                Qty: {item.quantity || 1}
+                                {item.packSize ? ` · ${item.packSize}` : ''}
+                              </p>
+                            </div>
+                          </div>
+                          <span className="font-bold text-[#023F12] dark:text-[#FACC15] tabular-nums shrink-0">
+                            Rs. {(Number(item.price || 0) * Number(item.quantity || 1)).toLocaleString()}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="mt-3 flex items-center justify-between border-t border-gray-200 dark:border-emerald-900 pt-2 text-xs">
+                      <span className="font-bold text-gray-700 dark:text-emerald-100">Order Total</span>
+                      <span className="text-sm font-extrabold text-[#023F12] dark:text-[#FACC15] tabular-nums">
+                        Rs. {Number(matchedOrder.total || 0).toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </motion.div>
