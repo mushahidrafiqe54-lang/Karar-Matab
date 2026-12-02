@@ -544,31 +544,37 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
 
           <div className="mx-auto max-w-[1040px] px-4 pt-8 space-y-8">
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              {CUSTOM_BASKETS.map((b) => (
-                <div
+              {CUSTOM_BASKETS.map((b, idx) => (
+                <motion.div
                   key={b.id}
-                  className="flex flex-col items-center rounded-xl border border-[#E2D9AF] bg-[#FDF5D5] p-4 text-center"
+                  initial={{ opacity: 0, y: 16 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.1 }}
+                  whileHover={{ y: -4 }}
+                  transition={{ duration: 0.35, delay: idx * 0.06, ease: EASE_OUT_EXPO }}
+                  className="group flex flex-col items-center rounded-xl border border-[#E2D9AF] bg-[#FDF5D5] p-4 text-center shadow-xs hover:shadow-md transition-shadow"
                 >
                   <img
                     src={b.image}
                     alt={b.title}
                     referrerPolicy="no-referrer"
-                    className="h-20 w-auto object-contain"
+                    className="h-20 w-auto object-contain transition-transform duration-300 group-hover:scale-105"
                   />
                   <h3 className="mt-2 text-sm font-bold text-[#142314]">{b.title}</h3>
                   <p className="mt-1 text-base font-extrabold text-[#023F12] tabular-nums">
                     Rs. {b.price.toLocaleString()}
                   </p>
-                  <button
+                  <motion.button
                     type="button"
+                    whileTap={{ scale: 0.96 }}
                     onClick={() =>
                       onAddToCart({ id: b.id, title: b.title, price: b.price, image: b.image }, true)
                     }
-                    className="mt-3 w-full rounded-md bg-[#034312] px-4 py-2 text-xs font-bold text-white hover:bg-[#055b1a]"
+                    className="btn-sheen mt-3 w-full rounded-md bg-[#034312] px-4 py-2 text-xs font-bold text-white hover:bg-[#055b1a] transition-colors"
                   >
                     Add Ready Basket
-                  </button>
-                </div>
+                  </motion.button>
+                </motion.div>
               ))}
             </div>
 
@@ -816,12 +822,17 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
           </div>
         </div>
         <div className="mx-auto max-w-[900px] px-4 pt-8 space-y-4">
-          {BLOG_ARTICLES.map((post) => {
+          {BLOG_ARTICLES.map((post, idx) => {
             const isOpen = expandedBlogId === post.id;
             return (
-              <article
+              <motion.article
                 key={post.id}
-                className="rounded-xl border border-gray-200 bg-white p-5 shadow-xs"
+                initial={{ opacity: 0, y: 16 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.1 }}
+                whileHover={{ y: -2 }}
+                transition={{ duration: 0.35, delay: idx * 0.06, ease: EASE_OUT_EXPO }}
+                className="rounded-xl border border-gray-200 bg-white p-5 shadow-xs hover:border-[#0AA725]/60 hover:shadow-md transition-all"
               >
                 <div className="text-xs font-semibold text-gray-500">
                   {post.date} · {post.readTime}
@@ -848,7 +859,7 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
                 >
                   {isOpen ? 'Show Less' : 'Read Full Article'}
                 </button>
-              </article>
+              </motion.article>
             );
           })}
         </div>
@@ -919,23 +930,30 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
         </div>
       </div>
       <div className="mx-auto max-w-[900px] px-4 pt-8 space-y-3">
-        {pageData.points.map((pt) => (
-          <div
+        {pageData.points.map((pt, idx) => (
+          <motion.div
             key={pt}
-            className="flex items-start gap-3 rounded-xl border border-gray-200 bg-[#F9FCF8] p-4"
+            initial={{ opacity: 0, x: -12 }}
+            whileInView={{ opacity: 1, x: 0 }}
+            viewport={{ once: true, amount: 0.15 }}
+            whileHover={{ x: 4 }}
+            transition={{ duration: 0.3, delay: idx * 0.06, ease: EASE_OUT_EXPO }}
+            className="flex items-start gap-3 rounded-xl border border-gray-200 bg-[#F9FCF8] p-4 hover:border-[#0AA725]/60 transition-colors"
           >
             <CheckCircle2 className="h-5 w-5 shrink-0 text-[#0AA725] mt-0.5" />
             <p className="text-sm text-gray-800">{pt}</p>
-          </div>
+          </motion.div>
         ))}
         <div className="pt-4">
-          <button
+          <motion.button
             type="button"
+            whileHover={{ y: -1.5 }}
+            whileTap={{ scale: 0.96 }}
             onClick={() => onNavigate({ type: 'nav', pageId: 'herbal-remedies' })}
-            className="rounded-md bg-[#023F12] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#055719]"
+            className="btn-sheen rounded-md bg-[#023F12] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#055719] transition-colors"
           >
             Browse All Herbal Remedies
-          </button>
+          </motion.button>
         </div>
       </div>
     </div>

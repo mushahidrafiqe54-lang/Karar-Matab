@@ -11,7 +11,7 @@ import {
   ArrowLeft,
   X,
 } from 'lucide-react';
-import { motion } from 'motion/react';
+import { motion, AnimatePresence } from 'motion/react';
 import { StoreProduct, StoreSettings, LanguageCode } from '../types/store';
 import { formatCurrency, TRANSLATIONS } from '../i18n/translations';
 import { HEALTH_CATEGORIES } from '../data/catalog';
@@ -281,40 +281,56 @@ export const ShopPage: React.FC<ShopPageProps> = ({
             </div>
           </div>
 
-          {aiSummary && (
-            <div className="mt-4 rounded-xl border border-[#CBE7C8] dark:border-[#2C5833] bg-white dark:bg-[#0B160D] p-3.5 text-xs">
-              <div className="flex items-start gap-2">
-                <Sparkles className="h-4 w-4 text-[#0AA725] shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-bold text-[#024414] dark:text-[#86EFAC]">AI Hikmat Recommendation</p>
-                  <p className="mt-0.5 text-gray-700 dark:text-gray-300">{aiSummary}</p>
-                  {aiSuggestedTerms.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {aiSuggestedTerms.map((term) => (
-                        <button
-                          key={term}
-                          type="button"
-                          onClick={() => {
-                            setQuery(term);
-                            setAiMatchedIds(null);
-                          }}
-                          className="rounded-full border border-gray-200 dark:border-[#2B4B30] px-2.5 py-0.5 text-[11px] font-semibold text-[#024414] dark:text-[#86EFAC] hover:bg-[#EFF9EE]"
-                        >
-                          {term}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+          <AnimatePresence>
+            {aiSummary && (
+              <motion.div
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
+                className="mt-4 rounded-xl border border-[#CBE7C8] dark:border-[#2C5833] bg-white dark:bg-[#0B160D] p-3.5 text-xs"
+              >
+                <div className="flex items-start gap-2">
+                  <Sparkles className="h-4 w-4 text-[#0AA725] shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold text-[#024414] dark:text-[#86EFAC]">AI Hikmat Recommendation</p>
+                    <p className="mt-0.5 text-gray-700 dark:text-gray-300">{aiSummary}</p>
+                    {aiSuggestedTerms.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {aiSuggestedTerms.map((term) => (
+                          <motion.button
+                            key={term}
+                            type="button"
+                            whileHover={{ y: -1 }}
+                            whileTap={{ scale: 0.95 }}
+                            onClick={() => {
+                              setQuery(term);
+                              setAiMatchedIds(null);
+                            }}
+                            className="rounded-full border border-gray-200 dark:border-[#2B4B30] px-2.5 py-0.5 text-[11px] font-semibold text-[#024414] dark:text-[#86EFAC] hover:bg-[#EFF9EE]"
+                          >
+                            {term}
+                          </motion.button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            </div>
-          )}
+              </motion.div>
+            )}
 
-          {aiError && (
-            <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
-              {aiError}
-            </div>
-          )}
+            {aiError && (
+              <motion.div
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.2 }}
+                className="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800"
+              >
+                {aiError}
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </div>
 
@@ -514,15 +530,19 @@ export const ShopPage: React.FC<ShopPageProps> = ({
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {filteredProducts.map((prod) => {
+                {filteredProducts.map((prod, idx) => {
                   const isSaved = savedIds.includes(prod.id);
                   return (
                     <motion.div
                       key={prod.id}
-                      initial={{ opacity: 0, y: 12 }}
-                      animate={{ opacity: 1, y: 0 }}
+                      initial={{ opacity: 0, y: 14, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
                       whileHover={{ y: -4 }}
-                      transition={{ duration: 0.25, ease: EASE_OUT_EXPO }}
+                      transition={{
+                        duration: 0.32,
+                        delay: Math.min(idx * 0.035, 0.25),
+                        ease: EASE_OUT_EXPO,
+                      }}
                       className="group flex flex-col justify-between rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-3.5 shadow-xs hover:border-[#0AA725] hover:shadow-md transition-all"
                     >
                       <div>
@@ -593,21 +613,23 @@ export const ShopPage: React.FC<ShopPageProps> = ({
                       </div>
 
                       <div className="mt-3 flex gap-2">
-                        <button
+                        <motion.button
                           type="button"
+                          whileTap={{ scale: 0.96 }}
                           onClick={() => onAddToCart(prod, false)}
-                          className="btn-sheen flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#033F12] px-3 py-2 text-xs font-bold text-white hover:bg-[#055819]"
+                          className="btn-sheen flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#033F12] px-3 py-2 text-xs font-bold text-white hover:bg-[#055819] transition-colors"
                         >
                           <ShoppingCart className="h-3.5 w-3.5" />
                           {t.addToCart}
-                        </button>
-                        <button
+                        </motion.button>
+                        <motion.button
                           type="button"
+                          whileTap={{ scale: 0.96 }}
                           onClick={() => onAddToCart(prod, true)}
-                          className="btn-sheen rounded-lg bg-[#FCE014] px-3 py-2 text-xs font-extrabold text-[#142314] hover:bg-[#f0d30e]"
+                          className="btn-sheen rounded-lg bg-[#FCE014] px-3 py-2 text-xs font-extrabold text-[#142314] hover:bg-[#f0d30e] transition-colors"
                         >
                           {t.buyNow}
-                        </button>
+                        </motion.button>
                       </div>
                     </motion.div>
                   );

@@ -1,5 +1,5 @@
-import React from 'react';
-import { motion, useScroll, useSpring, HTMLMotionProps } from 'motion/react';
+import React, { useId } from 'react';
+import { motion, AnimatePresence, useScroll, useSpring, HTMLMotionProps } from 'motion/react';
 
 export const EASE_OUT_EXPO: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
@@ -20,46 +20,314 @@ export const ScrollProgressBar: React.FC = () => {
   );
 };
 
-export const PageLoaderOverlay: React.FC<{ visible: boolean }> = ({ visible }) => {
-  if (!visible) return null;
+export const PageLoaderOverlay: React.FC<{
+  visible: boolean;
+  onSkip?: () => void;
+}> = ({ visible, onSkip }) => {
+  const uid = useId().replace(/:/g, '');
+  const flareGradId = `intro-flare-${uid}`;
+  const ringGlowId = `intro-ring-glow-${uid}`;
+
+  // Outer dial perimeter stars & pill notches matching the 3D disc frame
+  const dialTicks = Array.from({ length: 12 }, (_, i) => i * 30);
 
   return (
-    <motion.div
-      initial={{ opacity: 1 }}
-      animate={{ opacity: 0 }}
-      transition={{ duration: 0.45, delay: 0.35, ease: EASE_OUT_EXPO }}
-      className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#023F12] pointer-events-none"
-      aria-hidden="true"
-    >
-      <motion.div
-        initial={{ scale: 0.86, opacity: 0 }}
-        animate={{ scale: 1, opacity: 1 }}
-        transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
-        className="flex flex-col items-center gap-3"
-      >
-        <div className="flex items-center gap-2.5">
-          <img
-            src="/assets/extracted/footer_leaf.png"
-            alt=""
-            className="h-12 w-12 object-contain"
+    <AnimatePresence>
+      {visible && (
+        <motion.div
+          key="karar-intro-overlay"
+          initial={{ opacity: 1 }}
+          exit={{ opacity: 0, scale: 1.04 }}
+          transition={{ duration: 0.48, ease: EASE_OUT_EXPO }}
+          onClick={onSkip}
+          className="fixed inset-0 z-[100] flex items-center justify-center overflow-hidden select-none cursor-pointer"
+          style={{
+            perspective: '1100px',
+            background:
+              'radial-gradient(circle at 50% 50%, #3a4449 0%, #1d2629 48%, #0a1012 82%, #040708 100%)',
+          }}
+          aria-label="Karar Matab website intro animation"
+        >
+          {/* Subtle atmospheric grid & depth vignette */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 opacity-20"
+            style={{
+              backgroundImage:
+                'radial-gradient(rgba(255,255,255,0.16) 1px, transparent 1px)',
+              backgroundSize: '28px 28px',
+            }}
           />
-          <div className="leading-[1.05] text-white">
-            <span className="block text-[22px] font-extrabold tracking-tight">Karar</span>
-            <span className="block text-[22px] font-extrabold tracking-tight text-[#FACC15]">
-              Matab
-            </span>
-          </div>
-        </div>
-        <div className="h-1 w-32 overflow-hidden rounded-full bg-white/15">
+
+          {/* 3D Mechanical Concentric Disc Assembly */}
           <motion.div
-            initial={{ x: '-100%' }}
-            animate={{ x: '0%' }}
-            transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
-            className="h-full w-full rounded-full bg-gradient-to-r from-[#FACC15] to-[#86EFAC]"
-          />
-        </div>
-      </motion.div>
-    </motion.div>
+            initial={{
+              opacity: 0,
+              scale: 0.56,
+              rotateY: -44,
+              rotateX: 24,
+              rotateZ: -26,
+            }}
+            animate={{
+              opacity: 1,
+              scale: [0.56, 1.06, 1],
+              rotateY: [-44, 8, 0],
+              rotateX: [24, -4, 0],
+              rotateZ: [-26, 4, 0],
+            }}
+            transition={{
+              duration: 1.4,
+              times: [0, 0.72, 1],
+              ease: EASE_OUT_EXPO,
+            }}
+            style={{ transformStyle: 'preserve-3d' }}
+            className="relative flex h-[340px] w-[340px] sm:h-[460px] sm:w-[460px] items-center justify-center"
+          >
+            {/* Outer Chrome Star-Dial Ring */}
+            <motion.svg
+              viewBox="0 0 500 500"
+              initial={{ rotate: -40, scale: 0.92 }}
+              animate={{ rotate: 36, scale: 1 }}
+              transition={{ duration: 5.0, ease: 'easeOut' }}
+              className="pointer-events-none absolute inset-0 h-full w-full drop-shadow-[0_0_24px_rgba(255,255,255,0.18)]"
+              aria-hidden="true"
+            >
+              <defs>
+                <radialGradient id={ringGlowId} cx="50%" cy="50%" r="50%">
+                  <stop offset="58%" stopColor="#141b1e" stopOpacity="0.92" />
+                  <stop offset="86%" stopColor="#2c353a" stopOpacity="0.95" />
+                  <stop offset="97%" stopColor="#d1d5db" stopOpacity="0.65" />
+                  <stop offset="100%" stopColor="#ffffff" stopOpacity="0.95" />
+                </radialGradient>
+              </defs>
+              <circle
+                cx="250"
+                cy="250"
+                r="240"
+                fill={`url(#${ringGlowId})`}
+                stroke="rgba(255,255,255,0.72)"
+                strokeWidth="3.5"
+              />
+              <circle
+                cx="250"
+                cy="250"
+                r="224"
+                fill="none"
+                stroke="rgba(255,255,255,0.22)"
+                strokeWidth="1.2"
+              />
+              {dialTicks.map((deg, idx) => (
+                <g key={deg} transform={`rotate(${deg} 250 250)`}>
+                  {idx % 2 === 0 ? (
+                    <rect
+                      x="243"
+                      y="24"
+                      width="14"
+                      height="24"
+                      rx="5"
+                      fill="rgba(12,18,20,0.75)"
+                      stroke="rgba(255,255,255,0.45)"
+                      strokeWidth="1.4"
+                    />
+                  ) : (
+                    <polygon
+                      points="250,27 252.5,33 258.5,33 253.6,36.8 255.4,42.5 250,39 244.6,42.5 246.4,36.8 241.5,33 247.5,33"
+                      fill="rgba(255,255,255,0.72)"
+                    />
+                  )}
+                </g>
+              ))}
+            </motion.svg>
+
+            {/* Layer 1 Segmented Arcs — Fast Clockwise Sweep (Emerald + Dark Chrome) */}
+            <motion.svg
+              viewBox="0 0 500 500"
+              initial={{ rotate: 0, scale: 0.82 }}
+              animate={{ rotate: 340, scale: [0.82, 1.05, 1] }}
+              transition={{ duration: 5.0, ease: 'easeOut' }}
+              className="pointer-events-none absolute inset-0 h-full w-full"
+              aria-hidden="true"
+            >
+              <circle
+                cx="250"
+                cy="250"
+                r="192"
+                fill="none"
+                stroke="#0AA725"
+                strokeWidth="16"
+                strokeDasharray="175 75 110 95 85 115"
+                strokeOpacity="0.92"
+              />
+              <circle
+                cx="250"
+                cy="250"
+                r="176"
+                fill="none"
+                stroke="#11181c"
+                strokeWidth="10"
+                strokeDasharray="130 60 95 80"
+                strokeDashoffset="40"
+              />
+            </motion.svg>
+
+            {/* Layer 2 Segmented Arcs — Counter-Clockwise Metallic & Gold Sweep */}
+            <motion.svg
+              viewBox="0 0 500 500"
+              initial={{ rotate: 30, scale: 1.15 }}
+              animate={{ rotate: -420, scale: 1 }}
+              transition={{ duration: 5.0, ease: 'easeOut' }}
+              className="pointer-events-none absolute inset-0 h-full w-full"
+              aria-hidden="true"
+            >
+              <circle
+                cx="250"
+                cy="250"
+                r="156"
+                fill="none"
+                stroke="rgba(229,231,235,0.75)"
+                strokeWidth="7"
+                strokeDasharray="120 55 80 70 140 60"
+              />
+              <circle
+                cx="250"
+                cy="250"
+                r="142"
+                fill="none"
+                stroke="#FACC15"
+                strokeWidth="5.5"
+                strokeDasharray="95 110 70 95"
+                strokeOpacity="0.9"
+              />
+              <circle
+                cx="250"
+                cy="250"
+                r="128"
+                fill="none"
+                stroke="#16A34A"
+                strokeWidth="11"
+                strokeDasharray="140 75 65 85"
+                strokeDashoffset="25"
+                strokeOpacity="0.88"
+              />
+            </motion.svg>
+
+            {/* Inner Glowing Fine HUD Hairline Rings */}
+            <motion.svg
+              viewBox="0 0 500 500"
+              initial={{ rotate: -20 }}
+              animate={{ rotate: 220 }}
+              transition={{ duration: 5.0, ease: 'linear' }}
+              className="pointer-events-none absolute inset-0 h-full w-full"
+              aria-hidden="true"
+            >
+              <circle
+                cx="250"
+                cy="250"
+                r="110"
+                fill="rgba(209,213,219,0.14)"
+                stroke="#4ADE80"
+                strokeWidth="2.5"
+                strokeDasharray="85 40 45 55"
+              />
+              <circle
+                cx="250"
+                cy="250"
+                r="96"
+                fill="none"
+                stroke="rgba(255,255,255,0.55)"
+                strokeWidth="1.5"
+                strokeDasharray="150 45"
+              />
+            </motion.svg>
+
+            {/* Radial Wispy Smoke / Shockwave Ring & Bright Light Flare Burst */}
+            <motion.div
+              initial={{ scale: 0.35, opacity: 0 }}
+              animate={{ scale: [0.35, 1.4, 2.05], opacity: [0, 0.88, 0] }}
+              transition={{ delay: 1.85, duration: 1.15, ease: EASE_OUT_EXPO }}
+              className="pointer-events-none absolute h-52 w-52 rounded-full border-4 border-white/80 blur-[2px] shadow-[0_0_50px_rgba(250,204,21,0.9)]"
+              aria-hidden="true"
+            />
+            <motion.svg
+              viewBox="0 0 200 200"
+              initial={{ scale: 0.2, opacity: 0 }}
+              animate={{ scale: [0.2, 2.35, 1.25], opacity: [0, 1, 0] }}
+              transition={{ delay: 1.9, duration: 1.05, ease: EASE_OUT_EXPO }}
+              className="pointer-events-none absolute z-30 h-56 w-56"
+              aria-hidden="true"
+            >
+              <defs>
+                <radialGradient id={flareGradId} cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stopColor="#ffffff" stopOpacity="1" />
+                  <stop offset="35%" stopColor="#fef08a" stopOpacity="0.85" />
+                  <stop offset="70%" stopColor="#4ade80" stopOpacity="0.28" />
+                  <stop offset="100%" stopColor="#4ade80" stopOpacity="0" />
+                </radialGradient>
+              </defs>
+              <circle cx="100" cy="100" r="88" fill={`url(#${flareGradId})`} />
+              {/* Horizontal anamorphic lens flare streak */}
+              <ellipse cx="100" cy="100" rx="98" ry="6" fill="rgba(255,255,255,0.88)" />
+            </motion.svg>
+
+            {/* Center 3D Chrome-Beveled Karar Matab Logo Medallion (replaces YouTube logo) */}
+            <motion.div
+              initial={{ scale: 0.38, opacity: 0, rotateX: 28, rotateY: -26 }}
+              animate={{
+                scale: [0.38, 1.22, 1],
+                opacity: [0, 1, 1],
+                rotateX: [28, -10, 0],
+                rotateY: [-26, 12, 0],
+              }}
+              transition={{
+                delay: 0.72,
+                duration: 1.18,
+                times: [0, 0.68, 1],
+                ease: EASE_OUT_EXPO,
+              }}
+              style={{ transformStyle: 'preserve-3d' }}
+              className="relative z-20 flex items-center justify-center rounded-[26px] bg-gradient-to-br from-[#ffffff] via-[#cbd5e1] to-[#64748b] p-[4px] shadow-[0_18px_45px_rgba(0,0,0,0.65),0_0_28px_rgba(74,222,128,0.45)]"
+            >
+              <div className="relative flex flex-col items-center justify-center overflow-hidden rounded-[22px] bg-gradient-to-b from-[#06631E] via-[#024414] to-[#01290B] px-5 py-3.5 sm:px-7 sm:py-4 border border-white/25">
+                {/* Glossy top glass highlight */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-white/25 to-transparent"
+                />
+                <div className="relative z-10 flex items-center gap-2.5 sm:gap-3">
+                  <img
+                    src="/assets/extracted/footer_leaf.png"
+                    alt="Karar Matab Logo"
+                    referrerPolicy="no-referrer"
+                    className="h-10 w-10 sm:h-12 sm:w-12 object-contain drop-shadow-[0_2px_8px_rgba(0,0,0,0.45)]"
+                  />
+                  <div className="leading-[1.02] text-left">
+                    <span className="block text-[20px] sm:text-[24px] font-extrabold tracking-tight text-white drop-shadow-xs">
+                      Karar
+                    </span>
+                    <span className="block text-[20px] sm:text-[24px] font-extrabold tracking-tight text-[#FACC15] drop-shadow-xs">
+                      Matab
+                    </span>
+                  </div>
+                </div>
+                <span className="relative z-10 mt-1.5 text-[9px] sm:text-[10px] font-bold uppercase tracking-[0.2em] text-[#D1FAE5]/95">
+                  Pure Unani Herbal Care
+                </span>
+              </div>
+            </motion.div>
+          </motion.div>
+
+          {/* Subtle skip hint at bottom */}
+          <motion.span
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 0.7 }}
+            transition={{ delay: 0.6, duration: 0.3 }}
+            className="pointer-events-none absolute bottom-6 text-[11px] font-semibold tracking-wider uppercase text-white/70"
+          >
+            Karar Matab • Pure Unani Herbal Care
+          </motion.span>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };
 
@@ -240,3 +508,131 @@ export const FloatingBotanicalBackdrop: React.FC<{
     </div>
   );
 };
+
+export const AnimatedDigit: React.FC<{
+  value: string | number;
+  label: string;
+  className?: string;
+}> = ({ value, label, className = '' }) => (
+  <span className={`inline-flex items-center overflow-hidden ${className}`}>
+    <motion.span
+      key={`${label}-${value}`}
+      initial={{ y: -6, opacity: 0.45 }}
+      animate={{ y: 0, opacity: 1 }}
+      transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
+      className="inline-block"
+    >
+      {String(value).padStart(2, '0')}
+    </motion.span>
+    <span>{label}</span>
+  </span>
+);
+
+export const GlowingOrbitalRing: React.FC<{
+  children: React.ReactNode;
+  className?: string;
+  innerClassName?: string;
+  ringPadding?: string;
+  tone?: 'emerald' | 'gold' | 'violet';
+}> = ({
+  children,
+  className = '',
+  innerClassName = 'bg-white dark:bg-[#0D2112]',
+  ringPadding = 'p-[3px]',
+  tone = 'emerald',
+}) => {
+  const uid = useId().replace(/:/g, '');
+  const gradMainId = `orb-main-${uid}`;
+  const gradAltId = `orb-alt-${uid}`;
+
+  const palette =
+    tone === 'gold'
+      ? {
+          c1: '#FACC15',
+          c2: '#C9E828',
+          c3: '#4ADE80',
+          c4: '#FDE047',
+          conic:
+            'conic-gradient(from 0deg, rgba(250,204,21,0.95) 0deg, rgba(201,232,40,0.85) 75deg, rgba(74,222,128,0.18) 150deg, rgba(250,204,21,0.95) 215deg, rgba(134,239,172,0.85) 285deg, rgba(250,204,21,0.18) 340deg, rgba(250,204,21,0.95) 360deg)',
+        }
+      : tone === 'violet'
+      ? {
+          c1: '#7C3AED',
+          c2: '#A855F7',
+          c3: '#6366F1',
+          c4: '#C084FC',
+          conic:
+            'conic-gradient(from 0deg, rgba(124,58,237,0.95) 0deg, rgba(168,85,247,0.8) 80deg, rgba(192,132,252,0.14) 150deg, rgba(99,102,241,0.95) 215deg, rgba(168,85,247,0.85) 295deg, rgba(124,58,237,0.15) 345deg, rgba(124,58,237,0.95) 360deg)',
+        }
+      : {
+          c1: '#0AA725',
+          c2: '#4ADE80',
+          c3: '#FACC15',
+          c4: '#15803D',
+          conic:
+            'conic-gradient(from 0deg, rgba(10,167,37,0.95) 0deg, rgba(74,222,128,0.88) 72deg, rgba(250,204,21,0.22) 145deg, rgba(21,128,61,0.95) 210deg, rgba(250,204,21,0.85) 285deg, rgba(10,167,37,0.16) 342deg, rgba(10,167,37,0.95) 360deg)',
+        };
+
+  return (
+    <div className={`relative inline-flex items-center justify-center rounded-full ${ringPadding} ${className}`}>
+      {/* Soft blurred luminous aura ring */}
+      <span
+        aria-hidden="true"
+        className="animate-orbital-spin pointer-events-none absolute -inset-[2px] rounded-full opacity-75 blur-[2.5px]"
+        style={{ background: palette.conic }}
+      />
+
+      {/* Crisp textured glowing brush-stroke orbital SVG */}
+      <svg
+        viewBox="0 0 100 100"
+        aria-hidden="true"
+        className="animate-orbital-spin pointer-events-none absolute -inset-[1px] h-[calc(100%+2px)] w-[calc(100%+2px)]"
+      >
+        <defs>
+          <linearGradient id={gradMainId} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor={palette.c1} stopOpacity="1" />
+            <stop offset="50%" stopColor={palette.c2} stopOpacity="0.92" />
+            <stop offset="100%" stopColor={palette.c3} stopOpacity="0.2" />
+          </linearGradient>
+          <linearGradient id={gradAltId} x1="100%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stopColor={palette.c4} stopOpacity="0.95" />
+            <stop offset="60%" stopColor={palette.c2} stopOpacity="0.7" />
+            <stop offset="100%" stopColor={palette.c1} stopOpacity="0.1" />
+          </linearGradient>
+        </defs>
+        <circle
+          cx="50"
+          cy="50"
+          r="46"
+          fill="none"
+          stroke={`url(#${gradMainId})`}
+          strokeWidth="4.6"
+          strokeLinecap="round"
+          strokeDasharray="118 46 82 44"
+        />
+        <circle
+          cx="50"
+          cy="50"
+          r="46"
+          fill="none"
+          stroke={`url(#${gradAltId})`}
+          strokeWidth="2.4"
+          strokeLinecap="round"
+          strokeDasharray="48 92 64 86"
+          strokeDashoffset="32"
+        />
+        {/* Subtle luminous orbital spark specks */}
+        <circle cx="50" cy="4" r="2.1" fill={palette.c3} opacity="0.9" />
+        <circle cx="93" cy="64" r="1.6" fill={palette.c2} opacity="0.85" />
+        <circle cx="14" cy="24" r="1.5" fill={palette.c1} opacity="0.8" />
+      </svg>
+
+      {/* Inner circular icon surface */}
+      <div className={`relative z-10 flex items-center justify-center rounded-full ${innerClassName}`}>
+        {children}
+      </div>
+    </div>
+  );
+};
+
+

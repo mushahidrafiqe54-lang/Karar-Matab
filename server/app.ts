@@ -28,18 +28,25 @@ const app = express();
 // CORS Headers
 app.use((req, res, next) => {
   res.header('Access-Control-Allow-Origin', '*');
-  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
   if (req.method === 'OPTIONS') {
     return res.sendStatus(200);
   }
   next();
 });
 
-// Normalize request URL for Vercel Serverless environments
+// Normalize request URL & body for Vercel Serverless environments
 app.use((req, _res, next) => {
+  const rawUrl = req.url || '/';
   const matched = req.headers['x-matched-path'];
-  if (typeof matched === 'string' && matched.length > 0) {
+  // Only apply x-matched-path if Express received '/' and matched is a real API sub-route (never overwrite with '/api/index')
+  if (
+    (rawUrl === '/' || rawUrl === '') &&
+    typeof matched === 'string' &&
+    matched.length > 0 &&
+    !matched.startsWith('/api/index')
+  ) {
     req.url = matched;
   }
   next();
@@ -47,8 +54,16 @@ app.use((req, _res, next) => {
 
 // Body Parser with safe fallback for pre-parsed Vercel serverless requests
 app.use((req, res, next) => {
-  if (req.body && typeof req.body === 'object') {
+  if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
     return next();
+  }
+  if (typeof req.body === 'string' && req.body.trim().startsWith('{')) {
+    try {
+      req.body = JSON.parse(req.body);
+      return next();
+    } catch {
+      // fall through to express.json
+    }
   }
   express.json({ limit: '4mb' })(req, res, next);
 });
@@ -368,8 +383,10 @@ function buildOrderEmailPayload(order: Record<string, any>, statusStep: number) 
     }
   }
 
+  const STORE_DISPLAY_NAME = 'Karar Matab';
+  const STORE_CONTACT_EMAIL = 'abdullahwev6@gmail.com';
   const statusMeta = ORDER_STATUS_LABELS[statusStep] || ORDER_STATUS_LABELS[0];
-  const subject = `Order ${statusMeta.label} — ${trackingId} | Karar Matab`;
+  const subject = `${STORE_DISPLAY_NAME} — Order ${statusMeta.label} (${trackingId})`;
 
   const itemsTextLines = items.length
     ? items.map((item, idx) => {
@@ -381,12 +398,17 @@ function buildOrderEmailPayload(order: Record<string, any>, statusStep: number) 
     : ['(Order items attached on store record)'];
 
   const textLines = [
+    `${STORE_DISPLAY_NAME} — Pure Unani Herbal Care`,
+    `Support Email: ${STORE_CONTACT_EMAIL}`,
+    '',
     `Assalam-o-Alaikum ${customerName},`,
     '',
     statusMeta.headline,
     statusMeta.note,
     '',
     '--- ORDER DETAILS ---',
+    `Store Name: ${STORE_DISPLAY_NAME}`,
+    `Store Email: ${STORE_CONTACT_EMAIL}`,
     `Tracking Number: ${trackingId}`,
     `Order Status: ${statusMeta.label}`,
     `Customer Name: ${customerName}`,
@@ -402,10 +424,12 @@ function buildOrderEmailPayload(order: Record<string, any>, statusStep: number) 
     discountAmount > 0 ? `Discount: -${formatPkr(discountAmount)}` : '',
     `Total Amount: ${formatPkr(total)}`,
     '',
-    `You can track your package anytime on Karar Matab using Tracking ID: ${trackingId}`,
+    `You can track your package anytime on ${STORE_DISPLAY_NAME} using Tracking ID: ${trackingId}`,
+    `For help, contact ${STORE_DISPLAY_NAME} at ${STORE_CONTACT_EMAIL}.`,
     '',
     'JazakAllah,',
-    'Karar Matab Unani Herbal Care',
+    STORE_DISPLAY_NAME,
+    STORE_CONTACT_EMAIL,
   ].filter((line, idx, arr) => line !== '' || arr[idx - 1] !== '');
 
   const text = textLines.join('\n');
@@ -433,14 +457,16 @@ function buildOrderEmailPayload(order: Record<string, any>, statusStep: number) 
   <div style="font-family:Inter,Arial,sans-serif;background:#f5f8f5;padding:24px 12px;color:#142314;">
     <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #d7e5d9;border-radius:16px;overflow:hidden;">
       <div style="background:#024414;padding:20px 24px;color:#ffffff;">
-        <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#FACC15;font-weight:700;">Karar Matab Unani Herbal Care</div>
-        <h1 style="margin:6px 0 0;font-size:22px;line-height:1.25;">${escapeHtml(statusMeta.headline)}</h1>
+        <div style="font-size:14px;letter-spacing:0.06em;text-transform:uppercase;color:#FACC15;font-weight:800;">Karar Matab</div>
+        <div style="font-size:11px;color:#d6ead8;margin-top:2px;">Pure Unani Herbal Care · ${escapeHtml(STORE_CONTACT_EMAIL)}</div>
+        <h1 style="margin:10px 0 0;font-size:22px;line-height:1.25;">${escapeHtml(statusMeta.headline)}</h1>
       </div>
       <div style="padding:22px 24px;">
         <p style="margin:0 0 12px;font-size:14px;line-height:1.6;">Assalam-o-Alaikum <strong>${escapeHtml(customerName)}</strong>,</p>
         <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#394a3b;">${escapeHtml(statusMeta.note)}</p>
 
         <div style="background:#f6fcf5;border:1px solid #cbe7c8;border-radius:12px;padding:14px 16px;margin-bottom:18px;font-size:13px;">
+          <div style="margin-bottom:6px;"><strong>From Store:</strong> <span style="color:#024414;font-weight:800;">${escapeHtml(STORE_DISPLAY_NAME)}</span> (${escapeHtml(STORE_CONTACT_EMAIL)})</div>
           <div style="margin-bottom:6px;"><strong>Tracking Number:</strong> <span style="color:#024414;font-weight:800;">${escapeHtml(trackingId)}</span></div>
           <div style="margin-bottom:6px;"><strong>Order Status:</strong> <span style="color:#0AA725;font-weight:700;">${escapeHtml(statusMeta.label)}</span></div>
           ${phone ? `<div style="margin-bottom:6px;"><strong>Phone:</strong> ${escapeHtml(phone)}</div>` : ''}
@@ -472,7 +498,7 @@ function buildOrderEmailPayload(order: Record<string, any>, statusStep: number) 
         </div>
 
         <p style="margin:18px 0 0;font-size:12px;color:#5f6f61;line-height:1.5;">
-          Track your package anytime on Karar Matab with Tracking ID <strong>${escapeHtml(trackingId)}</strong>.
+          Track your package anytime on <strong>${escapeHtml(STORE_DISPLAY_NAME)}</strong> with Tracking ID <strong>${escapeHtml(trackingId)}</strong>. Questions? Email <strong>${escapeHtml(STORE_CONTACT_EMAIL)}</strong>.
         </p>
       </div>
     </div>
@@ -550,6 +576,7 @@ async function sendCustomerOrderEmail(
           },
           body: JSON.stringify({
             from: resendFrom,
+            reply_to: 'abdullahwev6@gmail.com',
             to: [toEmail],
             subject,
             html,
@@ -596,11 +623,14 @@ async function sendCustomerOrderEmail(
       });
       const smtpFrom =
         rawEmailFrom && extractDomain(rawEmailFrom) === extractDomain(smtpUser)
-          ? rawEmailFrom
-          : `"Karar Matab Unani Herbal Care" <${smtpUser}>`;
+          ? rawEmailFrom.includes('<')
+            ? rawEmailFrom
+            : `"Karar Matab" <${rawEmailFrom}>`
+          : `"Karar Matab" <${smtpUser}>`;
 
       await transporter.sendMail({
         from: smtpFrom,
+        replyTo: 'abdullahwev6@gmail.com',
         to: toEmail,
         subject,
         text,
@@ -1123,16 +1153,26 @@ router.post('/auth/admin-login', async (req, res) => {
   let supaRefreshToken: string | undefined;
 
   // Always authenticate with Supabase Auth so RLS-protected admin edits persist globally
-  const supaSignIn = await supabaseServer.auth.signInWithPassword({
-    email: normalizedEmail,
-    password: cleanPass,
-  });
+  let supaAuthErrorMsg = '';
+  let supaNetworkError = false;
+  try {
+    const supaSignIn = await supabaseServer.auth.signInWithPassword({
+      email: normalizedEmail,
+      password: cleanPass,
+    });
 
-  if (supaSignIn.data?.user) {
-    supaId = supaSignIn.data.user.id;
-    supaToken = supaSignIn.data.session?.access_token;
-    supaRefreshToken = supaSignIn.data.session?.refresh_token;
-    authorized = true;
+    if (supaSignIn.data?.user) {
+      supaId = supaSignIn.data.user.id;
+      supaToken = supaSignIn.data.session?.access_token;
+      supaRefreshToken = supaSignIn.data.session?.refresh_token;
+      authorized = true;
+    } else if (supaSignIn.error) {
+      supaAuthErrorMsg = supaSignIn.error.message || '';
+    }
+  } catch (err) {
+    supaNetworkError = true;
+    supaAuthErrorMsg = err instanceof Error ? err.message : 'Unable to reach Supabase authentication service.';
+    console.error('[Admin Login Supabase connection error]', supaAuthErrorMsg);
   }
 
   const validAdmin = await getValidSupabaseAdmin();
@@ -1141,9 +1181,7 @@ router.post('/auth/admin-login', async (req, res) => {
     const a = Buffer.from(cleanPass);
     const b = Buffer.from(envPass);
     const envMatches = a.length === b.length && crypto.timingSafeEqual(a, b);
-    if (!envMatches) {
-      authorized = false;
-    } else {
+    if (envMatches) {
       authorized = true;
       // Auto-provision Supabase Auth admin if missing when ADMIN_PASSCODE matches
       if (!supaToken) {
@@ -1181,6 +1219,16 @@ router.post('/auth/admin-login', async (req, res) => {
   }
 
   if (!authorized) {
+    if (supaNetworkError) {
+      return res.status(502).json({
+        error: 'Unable to reach Supabase authentication service. Please check Supabase environment variables and network connectivity.',
+      });
+    }
+    if (supaAuthErrorMsg.toLowerCase().includes('email not confirmed')) {
+      return res.status(403).json({
+        error: `Admin email (${normalizedEmail}) is not confirmed in Supabase Auth yet. Please confirm it in Supabase Dashboard → Authentication → Users.`,
+      });
+    }
     return res.status(401).json({ error: 'Invalid admin email address or password.' });
   }
 

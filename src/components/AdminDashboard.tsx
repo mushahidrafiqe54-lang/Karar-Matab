@@ -130,9 +130,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   useEffect(() => {
     fetch('/api/auth/admin-status')
-      .then((r) => r.json())
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((d) => setAdminConfigured(Boolean(d.configured)))
-      .catch(() => setAdminConfigured(false));
+      .catch(() => setAdminConfigured(true));
   }, []);
 
   const loadAdminOverview = useCallback(async () => {
@@ -506,13 +506,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       <div className="mx-auto max-w-[1160px] px-4 pt-8">
           <div className="space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h1 className="text-2xl font-extrabold text-[#142314] dark:text-white">
-                  Store Admin Dashboard
-                </h1>
-                <p className="text-xs text-gray-500 dark:text-gray-400">
-                  Manage products, stock alerts, bulk import/export, orders, homepage sections, and store configuration.
-                </p>
+              <div className="flex items-center gap-3">
+                <img
+                  src="/assets/extracted/logo_leaf.png"
+                  alt="Karar Matab Logo"
+                  referrerPolicy="no-referrer"
+                  className="h-11 w-11 object-contain shrink-0"
+                />
+                <div>
+                  <h1 className="text-2xl font-extrabold text-[#142314] dark:text-white">
+                    Karar Matab — Admin Dashboard
+                  </h1>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    Manage products, stock alerts, bulk import/export, orders, homepage sections, and store configuration.
+                  </p>
+                </div>
               </div>
               {saveBanner && (
                 <span

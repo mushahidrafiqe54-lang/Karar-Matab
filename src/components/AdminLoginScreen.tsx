@@ -18,6 +18,7 @@ import {
   KeyRound,
 } from 'lucide-react';
 import { UserSession } from '../types/store';
+import adminBackdropImg from '../assets/images/admin_botanical_backdrop_1796109581484.jpg';
 
 interface AdminLoginScreenProps {
   adminConfigured: boolean | null;
@@ -27,92 +28,6 @@ interface AdminLoginScreenProps {
 }
 
 const REMEMBER_EMAIL_KEY = 'km_remembered_admin_email';
-
-const MortarBrandEmblem: React.FC<{ variant: 'gold' | 'green' }> = ({ variant }) => {
-  const isGold = variant === 'gold';
-  return (
-    <svg
-      viewBox="0 0 84 84"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      className={isGold ? 'h-14 w-14 sm:h-16 sm:w-16 shrink-0' : 'h-14 w-14 shrink-0'}
-      aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id={`pestle-${variant}`} x1="48" y1="12" x2="66" y2="42" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#F2CE68" />
-          <stop offset="100%" stopColor="#C48F23" />
-        </linearGradient>
-        <linearGradient id={`bowl-${variant}`} x1="16" y1="40" x2="68" y2="74" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor={isGold ? '#F1CC63' : '#116434'} />
-          <stop offset="55%" stopColor={isGold ? '#D6A334' : '#063D20'} />
-          <stop offset="100%" stopColor={isGold ? '#A97719' : '#032814'} />
-        </linearGradient>
-      </defs>
-
-      {/* Botanical leaves */}
-      <path
-        d="M37 42C36 28 24 19 15 21C16 32 25 41 37 42Z"
-        fill="#3B8E3C"
-        stroke={isGold ? '#8CE07A' : '#145828'}
-        strokeWidth="1"
-      />
-      <path
-        d="M39 41C41 25 35 12 28 10C26 21 30 33 39 41Z"
-        fill="#53B247"
-        stroke={isGold ? '#A4EE8F' : '#1B6E34'}
-        strokeWidth="1"
-      />
-      <path
-        d="M42 42C48 30 56 23 64 25C58 35 50 40 42 42Z"
-        fill="#2C7932"
-      />
-      {/* Leaf veins */}
-      <path d="M19 24C26 28 32 34 36 40" stroke="#BCEEA8" strokeWidth="1" strokeLinecap="round" opacity="0.7" />
-      <path d="M30 14C34 22 36 31 39 39" stroke="#D3F6C2" strokeWidth="1" strokeLinecap="round" opacity="0.75" />
-
-      {/* Pestle */}
-      <path
-        d="M54 13C57 10 62 12 62 16C62 19 54 34 48 44L40 42C44 31 51 16 54 13Z"
-        fill={`url(#pestle-${variant})`}
-        stroke={isGold ? '#FCE59B' : '#9E7015'}
-        strokeWidth="1"
-      />
-
-      {/* Bowl Rim */}
-      <ellipse
-        cx="42"
-        cy="42.5"
-        rx="24"
-        ry="4.8"
-        fill={isGold ? '#9A6B15' : '#032211'}
-        stroke={isGold ? '#F6D87B' : '#D9AA38'}
-        strokeWidth="1.2"
-      />
-
-      {/* Mortar Bowl */}
-      <path
-        d="M18 43C18 58 27 68 42 68C57 68 66 58 66 43C58 46.5 26 46.5 18 43Z"
-        fill={`url(#bowl-${variant})`}
-      />
-      {/* Base Foot */}
-      <path
-        d="M30 66.5C30 71 34 73.5 42 73.5C50 73.5 54 71 54 66.5C50 68 34 68 30 66.5Z"
-        fill={isGold ? '#BA8521' : '#042A15'}
-        stroke={isGold ? '#F3D272' : '#1B5E36'}
-        strokeWidth="1"
-      />
-      {/* Bowl highlight */}
-      <path
-        d="M24 49C26 57 31 61 36 63"
-        stroke="#FFFFFF"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        opacity="0.28"
-      />
-    </svg>
-  );
-};
 
 export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
   adminConfigured,
@@ -179,9 +94,29 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
           rememberMe,
         }),
       });
-      const data = await resp.json();
+      const rawText = await resp.text();
+      let data: Record<string, any> = {};
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          console.error('[Admin Auth non-JSON response]', resp.status, rawText.slice(0, 200));
+        }
+      }
       if (!resp.ok) {
-        setError(data.error || 'Invalid email address or password.');
+        setError(
+          (typeof data.error === 'string' && data.error) ||
+            (resp.status >= 500
+              ? 'Authentication server error. Please verify Supabase and Vercel environment variables.'
+              : resp.status === 404
+              ? 'Authentication endpoint not found on server.'
+              : 'Invalid email address or password.')
+        );
+        return;
+      }
+
+      if (!data.token) {
+        setError('Invalid authentication response from server. Please try again.');
         return;
       }
 
@@ -195,7 +130,8 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
 
       onAdminClaimed();
       onAdminAuthenticated(data as UserSession);
-    } catch {
+    } catch (err) {
+      console.error('[Admin Auth network error]', err);
       setError('Unable to reach authentication server. Please try again.');
     } finally {
       setLoading(false);
@@ -281,7 +217,7 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
         <section className="relative w-full lg:w-[56%] bg-[#022C17] text-white flex flex-col justify-between overflow-hidden min-h-[500px] lg:min-h-0">
           {/* Generated Botanical Apothecary Backdrop */}
           <img
-            src="/src/assets/images/admin_botanical_backdrop_1796109581484.jpg"
+            src={adminBackdropImg}
             alt="Karar Matab Unani botanical jars, mortar and pestle"
             referrerPolicy="no-referrer"
             className="absolute inset-0 h-full w-full object-cover object-bottom"
@@ -310,9 +246,14 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
             transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
             className="relative z-10 px-7 pt-7 pb-44 sm:px-12 sm:pt-9 lg:pl-14 lg:pr-24 lg:pt-10 lg:pb-40 max-w-[600px]"
           >
-            {/* Top Brand Header */}
+            {/* Top Brand Header — matches website Karar Matab logo */}
             <div className="flex items-center gap-4">
-              <MortarBrandEmblem variant="gold" />
+              <img
+                src="/assets/extracted/footer_leaf.png"
+                alt="Karar Matab Logo"
+                referrerPolicy="no-referrer"
+                className="h-14 w-14 sm:h-16 sm:w-16 object-contain shrink-0"
+              />
               <div className="h-14 w-[1.5px] bg-[#D9AA38]/75 shrink-0" />
               <div>
                 <h2 className="font-['Playfair_Display',Georgia,serif] text-[30px] sm:text-[38px] font-bold tracking-tight leading-none text-white">
@@ -350,15 +291,18 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
             </div>
 
             {/* Feature List */}
-            <ul className="mt-6 max-w-[270px] divide-y divide-white/15">
+            <ul className="mt-6 max-w-[290px] divide-y divide-white/15">
               {features.map((item) => {
                 const Icon = item.icon;
                 return (
-                  <li key={item.label} className="flex items-center gap-3.5 py-2.5 first:pt-0 last:pb-0">
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#1C572E]/85 border border-[#D9AA38]/40 text-[#F5DF96] shadow-inner">
-                      <Icon className="h-4 w-4" />
+                  <li
+                    key={item.label}
+                    className="group -mx-3 flex cursor-pointer items-center gap-3.5 rounded-xl px-3 py-2.5 transition-all duration-200 hover:translate-x-2 hover:bg-white/12 hover:shadow-[0_6px_18px_rgba(0,0,0,0.28)]"
+                  >
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#1C572E]/85 border border-[#D9AA38]/40 text-[#F5DF96] shadow-inner transition-all duration-200 group-hover:scale-110 group-hover:border-[#F5DF96] group-hover:bg-[#D9AA38] group-hover:text-[#022C17] group-hover:shadow-[0_0_16px_rgba(217,170,56,0.65)]">
+                      <Icon className="h-4 w-4 transition-transform duration-200 group-hover:scale-110" />
                     </span>
-                    <span className="text-[14px] sm:text-[15px] font-medium text-white/95 tracking-wide">
+                    <span className="text-[14px] sm:text-[15px] font-medium text-white/95 tracking-wide transition-colors duration-200 group-hover:text-[#F5DF96]">
                       {item.label}
                     </span>
                   </li>
@@ -429,7 +373,12 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
             <div className="flex flex-col items-center text-center">
               <div className="flex items-center justify-center gap-4 w-full">
                 <span className="h-[1px] flex-1 max-w-[64px] bg-[#D9AA38]/75" />
-                <MortarBrandEmblem variant="green" />
+                <img
+                  src="/assets/extracted/logo_leaf.png"
+                  alt="Karar Matab Logo"
+                  referrerPolicy="no-referrer"
+                  className="h-14 w-14 object-contain shrink-0"
+                />
                 <span className="h-[1px] flex-1 max-w-[64px] bg-[#D9AA38]/75" />
               </div>
 

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence, MotionConfig } from 'motion/react';
 import {
   Search,
@@ -77,6 +77,8 @@ import {
   StaggerGrid,
   StaggerItem,
   FloatingBotanicalBackdrop,
+  AnimatedDigit,
+  GlowingOrbitalRing,
 } from './components/MotionPrimitives';
 import { supabase, supabaseFetchStorefront } from './lib/supabase';
 
@@ -230,6 +232,9 @@ export default function App() {
   const [heroIdx, setHeroIdx] = useState(0);
   const [heroPaused, setHeroPaused] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchContainerRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [voiceListening, setVoiceListening] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -409,9 +414,34 @@ export default function App() {
   }, [settings.flashSaleEndsAt]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setPageLoading(false), 780);
+    const timer = window.setTimeout(() => setPageLoading(false), 5000);
     return () => window.clearTimeout(timer);
   }, []);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    const focusTimer = window.setTimeout(() => searchInputRef.current?.focus(), 140);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSearchOpen(false);
+      }
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(e.target as Node)
+      ) {
+        setSearchOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onPointerDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onPointerDown);
+    };
+  }, [searchOpen]);
 
   useEffect(() => {
     const onHashChange = () => setRoute(hashToRoute(window.location.hash));
@@ -832,7 +862,7 @@ export default function App() {
       }`}
     >
       <ScrollProgressBar />
-      <PageLoaderOverlay visible={pageLoading} />
+      <PageLoaderOverlay visible={pageLoading} onSkip={() => setPageLoading(false)} />
 
       {/* 1. Top Announcement Bar */}
       <motion.div
@@ -842,7 +872,13 @@ export default function App() {
         className="bg-[#023F12] text-white py-1.5 px-4 text-center text-xs sm:text-[13px] font-bold tracking-[0.01em]"
       >
         <div className="mx-auto flex max-w-[1100px] items-center justify-center gap-2">
-          <Truck className="h-4 w-4 shrink-0 text-white" />
+          <motion.span
+            animate={{ x: [0, 3, 0] }}
+            transition={{ duration: 2.8, repeat: Infinity, ease: 'easeInOut' }}
+            className="inline-flex shrink-0"
+          >
+            <Truck className="h-4 w-4 shrink-0 text-white" />
+          </motion.span>
           <span>{lang === 'ur' ? t.announcementPrefix : settings.announcementText}</span>
         </div>
       </motion.div>
@@ -860,91 +896,147 @@ export default function App() {
             >
               <Menu className="h-5 w-5" />
             </button>
-            <a
+            <motion.a
               href="#/"
+              whileHover={{ scale: 1.03 }}
+              whileTap={{ scale: 0.97 }}
+              transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
               onClick={(e) => {
                 e.preventDefault();
                 navigate({ type: 'home' });
               }}
-              className="flex items-center gap-2 shrink-0"
+              className="group flex items-center gap-2 shrink-0"
             >
               <img
                 src="/assets/extracted/logo_leaf.png"
                 alt="Karar Matab Logo"
                 referrerPolicy="no-referrer"
-                className="h-10 w-11 sm:h-11 sm:w-12 object-contain"
+                className="h-10 w-11 sm:h-11 sm:w-12 object-contain transition-transform duration-300 group-hover:rotate-[-4deg]"
               />
               <div className="leading-[1.05] text-[#0C501B] dark:text-[#86EFAC]">
                 <span className="block text-[18px] sm:text-[20px] font-extrabold tracking-tight">Karar</span>
                 <span className="block text-[18px] sm:text-[20px] font-extrabold tracking-tight">Matab</span>
               </div>
-            </a>
+            </motion.a>
           </div>
 
-          {/* Center Smart Search Bar (Live + Voice + AI Shortcut) */}
-          <div className="relative flex-1 max-w-[460px] mx-1">
-            <form
+          {/* Center Smart Search Bar — Click circular button to expand pill reveal */}
+          <div ref={searchContainerRef} className="relative flex-1 flex justify-end sm:justify-center mx-1">
+            <motion.form
+              initial={false}
+              animate={{
+                width: searchOpen ? '100%' : 42,
+              }}
+              transition={{ type: 'spring', stiffness: 320, damping: 28 }}
               onSubmit={(e) => {
                 e.preventDefault();
-                handleGlobalSearch(searchQuery);
+                if (!searchOpen) {
+                  setSearchOpen(true);
+                  return;
+                }
+                if (searchQuery.trim()) {
+                  handleGlobalSearch(searchQuery);
+                  setSearchOpen(false);
+                } else {
+                  setSearchOpen(false);
+                }
               }}
-              className="flex items-center rounded-full border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0D2112] px-3 sm:px-4 py-1.5 shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] focus-within:border-[#0AA725]"
+              className={`flex items-center overflow-hidden rounded-full transition-colors duration-300 ${
+                searchOpen
+                  ? 'max-w-[460px] border-[1.5px] border-[#0AA725] bg-white dark:bg-[#0D2112] p-[3px] pr-2.5 shadow-[0_6px_20px_rgba(10,167,37,0.16)]'
+                  : 'h-[42px] border border-transparent bg-transparent p-[3px] justify-center'
+              }`}
             >
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={t.searchPlaceholder}
-                aria-label="Search herbal products"
-                className="w-full bg-transparent text-xs sm:text-sm text-gray-800 dark:text-white placeholder-gray-500 dark:placeholder-emerald-200/50 focus:outline-none"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="mr-1.5 text-gray-400 hover:text-gray-600"
-                  aria-label="Clear search"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              )}
-              <button
+              <motion.button
                 type="button"
-                onClick={startVoiceSearchHeader}
-                title={t.voiceSearch}
-                aria-label={t.voiceSearch}
-                className={`mr-1.5 rounded-full p-1 transition-colors ${
-                  voiceListening ? 'bg-red-600 text-white' : 'text-gray-500 hover:text-[#023F12] dark:text-emerald-200'
-                }`}
+                whileHover={{ scale: 1.07 }}
+                whileTap={{ scale: 0.92 }}
+                onClick={() => {
+                  if (!searchOpen) {
+                    setSearchOpen(true);
+                  } else if (searchQuery.trim()) {
+                    handleGlobalSearch(searchQuery);
+                    setSearchOpen(false);
+                  } else {
+                    setSearchOpen(false);
+                  }
+                }}
+                aria-label={searchOpen ? 'Submit search' : 'Open search bar'}
+                aria-expanded={searchOpen}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-[#0BB829] to-[#024414] text-white shadow-[0_3px_10px_rgba(2,68,20,0.28)] ring-2 ring-[#0AA725]/25 cursor-pointer"
               >
-                {voiceListening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate({ type: 'shop', query: searchQuery.trim() })}
-                title={t.aiSearch}
-                aria-label={t.aiSearch}
-                className="mr-1.5 rounded-full p-1 text-[#0AA725] hover:bg-[#EFF9EE]"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="submit"
-                aria-label="Search products"
-                className="text-gray-700 dark:text-emerald-100 hover:text-[#023F12]"
-              >
-                <Search className="h-4 w-4 shrink-0" />
-              </button>
-            </form>
+                <Search className="h-4 w-4 stroke-[2.4]" />
+              </motion.button>
+
+              <AnimatePresence initial={false}>
+                {searchOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, x: -10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -8 }}
+                    transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
+                    className="flex flex-1 items-center min-w-0 pl-2.5"
+                  >
+                    <input
+                      ref={searchInputRef}
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder={t.searchPlaceholder}
+                      aria-label="Search herbal products"
+                      className="w-full min-w-0 bg-transparent text-xs sm:text-sm text-gray-800 dark:text-white placeholder-gray-500 dark:placeholder-emerald-200/50 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={startVoiceSearchHeader}
+                      title={t.voiceSearch}
+                      aria-label={t.voiceSearch}
+                      className={`mr-1 rounded-full p-1 transition-colors shrink-0 ${
+                        voiceListening ? 'bg-red-600 text-white' : 'text-gray-500 hover:text-[#023F12] dark:text-emerald-200'
+                      }`}
+                    >
+                      {voiceListening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigate({ type: 'shop', query: searchQuery.trim() });
+                        setSearchOpen(false);
+                      }}
+                      title={t.aiSearch}
+                      aria-label={t.aiSearch}
+                      className="mr-1 rounded-full p-1 text-[#0AA725] hover:bg-[#EFF9EE] shrink-0"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (searchQuery) {
+                          setSearchQuery('');
+                          searchInputRef.current?.focus();
+                        } else {
+                          setSearchOpen(false);
+                        }
+                      }}
+                      className="rounded-full p-1 text-gray-400 hover:bg-gray-100 dark:hover:bg-emerald-900 hover:text-gray-700 dark:hover:text-white shrink-0 transition-colors"
+                      aria-label={searchQuery ? 'Clear search' : 'Close search bar'}
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </motion.form>
 
             <AnimatePresence>
-              {searchQuery.trim() && (
+              {searchOpen && searchQuery.trim() && (
                 <motion.div
                   initial={{ opacity: 0, y: -6, scale: 0.98 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: -6, scale: 0.98 }}
                   transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
-                  className="absolute left-0 right-0 top-full z-40 mt-1.5 rounded-xl border border-gray-200 dark:border-emerald-900 bg-white dark:bg-[#0D2112] shadow-xl overflow-hidden"
+                  className="absolute left-0 right-0 mx-auto max-w-[460px] top-full z-40 mt-1.5 rounded-xl border border-gray-200 dark:border-emerald-900 bg-white dark:bg-[#0D2112] shadow-xl overflow-hidden"
                 >
                   {searchQuery.trim().toLowerCase().includes('admin') && (
                     <button
@@ -952,6 +1044,7 @@ export default function App() {
                       onClick={() => {
                         navigate({ type: 'admin' });
                         setSearchQuery('');
+                        setSearchOpen(false);
                       }}
                       className="flex w-full items-center justify-between gap-3 bg-[#063D20] px-4 py-2.5 text-left text-xs font-extrabold text-white hover:bg-[#08512A] border-b border-[#D9AA38]/40 transition-colors"
                     >
@@ -971,6 +1064,7 @@ export default function App() {
                           onClick={() => {
                             openQuickView(item);
                             setSearchQuery('');
+                            setSearchOpen(false);
                           }}
                           className="flex w-full items-center gap-3 px-4 py-2 text-left hover:bg-[#F2FBF0] dark:hover:bg-emerald-900/50 border-b border-gray-100 dark:border-emerald-900/60 transition-colors"
                         >
@@ -993,6 +1087,7 @@ export default function App() {
                         onClick={() => {
                           navigate({ type: 'shop', query: searchQuery.trim() });
                           setSearchQuery('');
+                          setSearchOpen(false);
                         }}
                         className="block w-full bg-[#F2FBF0] dark:bg-emerald-950 px-4 py-2 text-center text-xs font-bold text-[#023F12] dark:text-[#86EFAC] hover:bg-[#e3f7df] transition-colors"
                       >
@@ -1005,6 +1100,7 @@ export default function App() {
                       onClick={() => {
                         navigate({ type: 'shop', query: searchQuery.trim() });
                         setSearchQuery('');
+                        setSearchOpen(false);
                       }}
                       className="block w-full px-4 py-3 text-left text-xs font-semibold text-gray-600 dark:text-emerald-200 hover:bg-gray-50 transition-colors"
                     >
@@ -1018,43 +1114,53 @@ export default function App() {
 
           {/* Right Controls: Language, Theme, Account, Admin, Cart & Track Button */}
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-            <button
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.04 }}
+              whileTap={{ scale: 0.95 }}
               onClick={() => setLang((prev) => (prev === 'en' ? 'ur' : 'en'))}
               title="Switch English / Urdu"
-              className="hidden sm:inline-flex items-center gap-1 rounded-md border border-gray-200 dark:border-emerald-800 px-2 py-1.5 text-[11px] font-bold text-[#142314] dark:text-emerald-100 hover:border-[#0AA725]"
+              className="hidden sm:inline-flex items-center gap-1 rounded-md border border-gray-200 dark:border-emerald-800 px-2 py-1.5 text-[11px] font-bold text-[#142314] dark:text-emerald-100 hover:border-[#0AA725] transition-colors"
             >
               <Languages className="h-3.5 w-3.5 text-[#0AA725]" />
               <span>{lang === 'en' ? 'اردو' : 'EN'}</span>
-            </button>
+            </motion.button>
 
-            <button
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.06, rotate: 12 }}
+              whileTap={{ scale: 0.92 }}
               onClick={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
               title="Toggle Light / Dark Mode"
               aria-label="Toggle Light / Dark Mode"
-              className="rounded-md border border-gray-200 dark:border-emerald-800 p-1.5 text-[#142314] dark:text-[#FACC15] hover:border-[#0AA725]"
+              className="rounded-md border border-gray-200 dark:border-emerald-800 p-1.5 text-[#142314] dark:text-[#FACC15] hover:border-[#0AA725] transition-colors"
             >
               {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
-            </button>
+            </motion.button>
 
 
 
             <motion.button
               type="button"
-              whileHover={{ scale: 1.06 }}
+              whileHover={{ scale: 1.07 }}
               whileTap={{ scale: 0.94 }}
               onClick={() => setCartOpen(true)}
-              className="relative p-1.5 text-[#142314] dark:text-white hover:text-[#023F12] transition-colors"
+              className="relative p-0.5 text-[#142314] dark:text-white hover:text-[#023F12] transition-colors cursor-pointer"
               aria-label="Open shopping cart"
             >
-              <ShoppingCart className="h-6 w-6 stroke-[2]" />
+              <GlowingOrbitalRing
+                tone="emerald"
+                ringPadding="p-[3px]"
+                innerClassName="h-9 w-9 bg-white dark:bg-[#0D2112] shadow-xs"
+              >
+                <ShoppingCart className="h-[19px] w-[19px] stroke-[2.1]" />
+              </GlowingOrbitalRing>
               <motion.span
                 key={cartCount}
                 initial={{ scale: 0.65 }}
                 animate={{ scale: 1 }}
                 transition={{ type: 'spring', stiffness: 450, damping: 20 }}
-                className="absolute -right-1 -top-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#0AA725] px-1 text-[11px] font-extrabold text-white tabular-nums"
+                className="absolute -right-1 -top-1 z-20 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#0AA725] px-1 text-[11px] font-extrabold text-white ring-2 ring-white dark:ring-[#081A0D] tabular-nums shadow-sm"
               >
                 {cartCount}
               </motion.span>
@@ -1209,7 +1315,11 @@ export default function App() {
                       className="flex items-center gap-1 py-2 text-[#FACC15] font-bold hover:text-[#fde047] transition-colors whitespace-nowrap shrink-0"
                     >
                       <span>{item.label}</span>
-                      <ChevronDown className="h-3.5 w-3.5" />
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                          categoriesMenuOpen ? 'rotate-180' : ''
+                        }`}
+                      />
                     </button>
                     <AnimatePresence>
                       {categoriesMenuOpen && (
@@ -1296,6 +1406,7 @@ export default function App() {
                 <a
                   key={item.id}
                   href={`#/${item.id}`}
+                  data-active={route.type === 'nav' && route.pageId === item.id ? 'true' : 'false'}
                   onClick={(e) => {
                     e.preventDefault();
                     navigate({
@@ -1303,7 +1414,7 @@ export default function App() {
                       pageId: item.id as 'herbal-remedies' | 'jari-bootiyan' | 'combo-deals',
                     });
                   }}
-                  className={`py-2 transition-all duration-200 hover:-translate-y-[1px] whitespace-nowrap shrink-0 ${
+                  className={`nav-link-underline py-2 transition-all duration-200 hover:-translate-y-[1px] whitespace-nowrap shrink-0 ${
                     route.type === 'nav' && route.pageId === item.id
                       ? 'text-[#FACC15]'
                       : 'text-white hover:text-[#FACC15]'
@@ -1326,6 +1437,7 @@ export default function App() {
               <a
                 key={item.id}
                 href={`#/${item.id}`}
+                data-active={route.type === 'nav' && route.pageId === item.id ? 'true' : 'false'}
                 onClick={(e) => {
                   e.preventDefault();
                   navigate({
@@ -1333,7 +1445,7 @@ export default function App() {
                     pageId: item.id as 'hakeem-consult' | 'blog',
                   });
                 }}
-                className={`py-1 transition-all duration-200 hover:-translate-y-[1px] whitespace-nowrap shrink-0 ${
+                className={`nav-link-underline py-1 transition-all duration-200 hover:-translate-y-[1px] whitespace-nowrap shrink-0 ${
                   route.type === 'nav' && route.pageId === item.id
                     ? 'text-[#FACC15]'
                     : 'text-white hover:text-[#FACC15]'
@@ -1761,13 +1873,16 @@ export default function App() {
 
       {/* 5b. Flash Sale Countdown Banner */}
       {isSectionEnabled('flash_sale') && (
-        <section className="bg-[#023F12] text-white py-5 px-4 border-y border-emerald-900">
-          <div className="mx-auto max-w-[1040px]">
+        <section className="relative overflow-hidden bg-[#023F12] text-white py-5 px-4 border-y border-emerald-900">
+          <SectionReveal className="mx-auto max-w-[1040px]">
             <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
               <div className="flex items-center gap-2.5">
-                <span className="rounded-full bg-[#FE0000] px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider">
+                <motion.span
+                  whileHover={{ scale: 1.05 }}
+                  className="rounded-full bg-[#FE0000] px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider shadow-xs"
+                >
                   LIVE FLASH SALE
-                </span>
+                </motion.span>
                 <h2 className="text-lg sm:text-xl font-extrabold">
                   {lang === 'ur' ? t.flashSale : getSectionTitle('flash_sale', 'Flash Sale — Limited Time Herbal Deals')}
                 </h2>
@@ -1782,57 +1897,60 @@ export default function App() {
                 ].map((unit) => (
                   <span
                     key={unit.label}
-                    className="rounded-md bg-[#01280A] border border-[#FCE014]/35 px-2.5 py-1 text-[#FCE014]"
+                    className="rounded-md bg-[#01280A] border border-[#FCE014]/35 px-2.5 py-1 text-[#FCE014] shadow-2xs"
                   >
-                    {String(unit.val).padStart(2, '0')}
-                    {unit.label}
+                    <AnimatedDigit value={unit.val} label={unit.label} />
                   </span>
                 ))}
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <StaggerGrid className="grid grid-cols-2 gap-3 sm:grid-cols-4" stagger={0.055}>
               {flashSaleItems.map((item) => (
-                <div
-                  key={`flash-${item.id}`}
-                  className="group flex flex-col justify-between rounded-xl bg-white dark:bg-[#0D2112] p-3 text-[#142314] dark:text-white shadow-sm"
-                >
-                  <button
-                    type="button"
-                    onClick={() => openQuickView(item)}
-                    className="text-left"
+                <StaggerItem key={`flash-${item.id}`}>
+                  <motion.div
+                    whileHover={{ y: -4 }}
+                    transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
+                    className="group flex h-full flex-col justify-between rounded-xl bg-white dark:bg-[#0D2112] p-3 text-[#142314] dark:text-white shadow-sm hover:shadow-lg transition-shadow duration-200"
                   >
-                    <div className="flex h-24 items-center justify-center rounded-lg bg-white p-1.5 overflow-hidden">
-                      <img
-                        src={item.image}
-                        alt={item.title}
-                        referrerPolicy="no-referrer"
-                        className="max-h-full w-full object-contain group-hover:scale-105 transition-transform duration-300"
-                      />
-                    </div>
-                    <p className="mt-2 line-clamp-1 text-xs font-extrabold">{item.title}</p>
-                    <div className="mt-1 flex items-baseline gap-1.5">
-                      <span className="text-sm font-extrabold text-[#024414] dark:text-[#FACC15] tabular-nums">
-                        {formatCurrency(item.price, settings.currency)}
-                      </span>
-                      {item.originalPrice && (
-                        <span className="text-[11px] text-gray-400 line-through tabular-nums">
-                          {formatCurrency(item.originalPrice, settings.currency)}
+                    <button
+                      type="button"
+                      onClick={() => openQuickView(item)}
+                      className="text-left"
+                    >
+                      <div className="flex h-24 items-center justify-center rounded-lg bg-white p-1.5 overflow-hidden">
+                        <img
+                          src={item.image}
+                          alt={item.title}
+                          referrerPolicy="no-referrer"
+                          className="max-h-full w-full object-contain group-hover:scale-[1.07] transition-transform duration-300"
+                        />
+                      </div>
+                      <p className="mt-2 line-clamp-1 text-xs font-extrabold">{item.title}</p>
+                      <div className="mt-1 flex items-baseline gap-1.5">
+                        <span className="text-sm font-extrabold text-[#024414] dark:text-[#FACC15] tabular-nums">
+                          {formatCurrency(item.price, settings.currency)}
                         </span>
-                      )}
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => addToCart(item, true)}
-                    className="btn-sheen mt-2.5 w-full rounded-md bg-[#FCE014] py-1.5 text-xs font-extrabold text-[#142314] hover:bg-[#efd310]"
-                  >
-                    {t.buyNow}
-                  </button>
-                </div>
+                        {item.originalPrice && (
+                          <span className="text-[11px] text-gray-400 line-through tabular-nums">
+                            {formatCurrency(item.originalPrice, settings.currency)}
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.96 }}
+                      onClick={() => addToCart(item, true)}
+                      className="btn-sheen mt-2.5 w-full rounded-md bg-[#FCE014] py-1.5 text-xs font-extrabold text-[#142314] hover:bg-[#efd310] transition-colors"
+                    >
+                      {t.buyNow}
+                    </motion.button>
+                  </motion.div>
+                </StaggerItem>
               ))}
-            </div>
-          </div>
+            </StaggerGrid>
+          </SectionReveal>
         </section>
       )}
 
@@ -1947,7 +2065,7 @@ export default function App() {
       {/* 6b. Curated Tabs: Featured / New Arrivals / Trending / Special Offers */}
       {isSectionEnabled('curated_tabs') && (
         <section className="bg-white dark:bg-[#06140A] py-6 px-4">
-          <div className="mx-auto max-w-[1040px]">
+          <SectionReveal className="mx-auto max-w-[1040px]">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <h2 className="text-lg sm:text-xl font-extrabold text-[#142314] dark:text-white">
                 {getSectionTitle('curated_tabs', 'Curated Unani Collections')}
@@ -1958,42 +2076,74 @@ export default function App() {
                   { id: 'new', label: t.newArrivals },
                   { id: 'trending', label: t.trendingNow },
                   { id: 'offers', label: t.specialOffers },
-                ].map((tb) => (
-                  <button
-                    key={tb.id}
-                    type="button"
-                    onClick={() => setCuratedTab(tb.id as typeof curatedTab)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
-                      curatedTab === tb.id
-                        ? 'bg-[#023F12] text-white'
-                        : 'border border-gray-200 dark:border-emerald-800 text-gray-700 dark:text-emerald-100 hover:border-[#0AA725]'
-                    }`}
-                  >
-                    {tb.label}
-                  </button>
-                ))}
+                ].map((tb) => {
+                  const active = curatedTab === tb.id;
+                  return (
+                    <motion.button
+                      key={tb.id}
+                      type="button"
+                      whileTap={{ scale: 0.96 }}
+                      onClick={() => setCuratedTab(tb.id as typeof curatedTab)}
+                      className={`relative rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                        active
+                          ? 'text-white'
+                          : 'border border-gray-200 dark:border-emerald-800 text-gray-700 dark:text-emerald-100 hover:border-[#0AA725]'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="curatedTabActive"
+                          transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                          className="absolute inset-0 rounded-lg bg-[#023F12]"
+                        />
+                      )}
+                      <span className="relative z-10">{tb.label}</span>
+                    </motion.button>
+                  );
+                })}
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <motion.div
+              key={curatedTab}
+              initial="hidden"
+              animate="visible"
+              variants={{
+                hidden: {},
+                visible: { transition: { staggerChildren: 0.055 } },
+              }}
+              className="grid grid-cols-2 gap-3 sm:grid-cols-4"
+            >
               {curatedItems.map((prod) => {
                 const isSaved = savedProducts.some((s) => s.id === prod.id);
                 return (
                   <motion.div
-                    key={`curated-${prod.id}`}
+                    key={`curated-${curatedTab}-${prod.id}`}
+                    variants={{
+                      hidden: { opacity: 0, y: 14, scale: 0.98 },
+                      visible: {
+                        opacity: 1,
+                        y: 0,
+                        scale: 1,
+                        transition: { duration: 0.36, ease: EASE_OUT_EXPO },
+                      },
+                    }}
                     whileHover={{ y: -4 }}
-                    className="group relative flex flex-col justify-between rounded-xl border border-gray-200 dark:border-emerald-900 bg-white dark:bg-[#0D2112] p-3 shadow-xs hover:border-[#0AA725]"
+                    transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
+                    className="group relative flex flex-col justify-between rounded-xl border border-gray-200 dark:border-emerald-900 bg-white dark:bg-[#0D2112] p-3 shadow-xs hover:border-[#0AA725] hover:shadow-md transition-all duration-200"
                   >
-                    <button
+                    <motion.button
                       type="button"
+                      whileHover={{ scale: 1.12 }}
+                      whileTap={{ scale: 0.88 }}
                       onClick={() => toggleSaveProduct(prod)}
                       aria-label="Toggle wishlist"
-                      className={`absolute right-2.5 top-2.5 z-10 rounded-full p-1.5 ${
+                      className={`absolute right-2.5 top-2.5 z-10 rounded-full p-1.5 transition-colors ${
                         isSaved ? 'bg-[#EFF9EE] text-[#024414]' : 'bg-gray-100/90 text-gray-500 hover:text-[#024414]'
                       }`}
                     >
                       <Bookmark className={`h-3.5 w-3.5 ${isSaved ? 'fill-current' : ''}`} />
-                    </button>
+                    </motion.button>
                     <div>
                       <button
                         type="button"
@@ -2004,13 +2154,13 @@ export default function App() {
                           src={prod.image}
                           alt={prod.title}
                           referrerPolicy="no-referrer"
-                          className="max-h-full w-full object-contain group-hover:scale-105 transition-transform duration-300"
+                          className="max-h-full w-full object-contain group-hover:scale-[1.06] transition-transform duration-300"
                         />
                       </button>
                       <button
                         type="button"
                         onClick={() => openQuickView(prod)}
-                        className="mt-2 line-clamp-1 text-left text-xs font-extrabold text-[#142314] dark:text-white hover:text-[#0AA725]"
+                        className="mt-2 line-clamp-1 text-left text-xs font-extrabold text-[#142314] dark:text-white hover:text-[#0AA725] transition-colors"
                       >
                         {prod.title}
                       </button>
@@ -2029,26 +2179,28 @@ export default function App() {
                       </div>
                     </div>
                     <div className="mt-2.5 flex gap-1.5">
-                      <button
+                      <motion.button
                         type="button"
+                        whileTap={{ scale: 0.96 }}
                         onClick={() => addToCart(prod, false)}
-                        className="btn-sheen flex-1 rounded-md bg-[#033F12] py-1.5 text-[11px] font-bold text-white hover:bg-[#055819]"
+                        className="btn-sheen flex-1 rounded-md bg-[#033F12] py-1.5 text-[11px] font-bold text-white hover:bg-[#055819] transition-colors"
                       >
                         {t.addToCart}
-                      </button>
-                      <button
+                      </motion.button>
+                      <motion.button
                         type="button"
+                        whileTap={{ scale: 0.96 }}
                         onClick={() => addToCart(prod, true)}
-                        className="rounded-md bg-[#FCE014] px-2.5 py-1.5 text-[11px] font-extrabold text-[#142314]"
+                        className="btn-sheen rounded-md bg-[#FCE014] px-2.5 py-1.5 text-[11px] font-extrabold text-[#142314] hover:bg-[#efd310] transition-colors"
                       >
                         {t.buyNow}
-                      </button>
+                      </motion.button>
                     </div>
                   </motion.div>
                 );
               })}
-            </div>
-          </div>
+            </motion.div>
+          </SectionReveal>
         </section>
       )}
 
@@ -2132,7 +2284,14 @@ export default function App() {
                   onClick={() => navigate({ type: 'nav', pageId: 'herbal-remedies' })}
                   className="group flex w-full items-center justify-center gap-2.5 rounded-xl px-3 py-2 text-left text-white transition-all duration-200 hover:-translate-y-0.5 hover:bg-white/10 hover:ring-1 hover:ring-[#C9E828]/45 hover:shadow-md cursor-pointer"
                 >
-                  <ShieldCheck className="h-8 w-8 shrink-0 text-[#C9E828] stroke-[1.75] transition-all duration-200 group-hover:scale-110 group-hover:text-[#FACC15]" />
+                  <GlowingOrbitalRing
+                    tone="gold"
+                    ringPadding="p-[2.5px]"
+                    innerClassName="h-10 w-10 bg-[#034E18] group-hover:bg-[#045F1E] transition-colors"
+                    className="shrink-0"
+                  >
+                    <ShieldCheck className="h-5 w-5 text-[#C9E828] stroke-[1.9] transition-all duration-200 group-hover:scale-110 group-hover:text-[#FACC15]" />
+                  </GlowingOrbitalRing>
                   <div className="leading-tight">
                     <span className="block text-[15px] font-extrabold transition-colors duration-200 group-hover:text-[#FACC15]">
                       100%
@@ -2152,7 +2311,14 @@ export default function App() {
                   }
                   className="group flex w-full items-center justify-center gap-2.5 rounded-xl px-3 py-2 text-left text-white transition-all duration-200 hover:-translate-y-0.5 hover:bg-white/10 hover:ring-1 hover:ring-[#C9E828]/45 hover:shadow-md cursor-pointer"
                 >
-                  <BadgeCheck className="h-8 w-8 shrink-0 text-[#C9E828] stroke-[1.75] transition-all duration-200 group-hover:scale-110 group-hover:text-[#FACC15]" />
+                  <GlowingOrbitalRing
+                    tone="gold"
+                    ringPadding="p-[2.5px]"
+                    innerClassName="h-10 w-10 bg-[#034E18] group-hover:bg-[#045F1E] transition-colors"
+                    className="shrink-0"
+                  >
+                    <BadgeCheck className="h-5 w-5 text-[#C9E828] stroke-[1.9] transition-all duration-200 group-hover:scale-110 group-hover:text-[#FACC15]" />
+                  </GlowingOrbitalRing>
                   <div className="leading-tight">
                     <span className="block text-[15px] font-extrabold tabular-nums transition-colors duration-200 group-hover:text-[#FACC15]">
                       500+
@@ -2170,7 +2336,14 @@ export default function App() {
                   onClick={() => openTrackModal()}
                   className="group flex w-full items-center justify-center gap-2.5 rounded-xl px-3 py-2 text-left text-white transition-all duration-200 hover:-translate-y-0.5 hover:bg-white/10 hover:ring-1 hover:ring-[#C9E828]/45 hover:shadow-md cursor-pointer"
                 >
-                  <Banknote className="h-8 w-8 shrink-0 text-[#C9E828] stroke-[1.75] transition-all duration-200 group-hover:scale-110 group-hover:text-[#FACC15]" />
+                  <GlowingOrbitalRing
+                    tone="gold"
+                    ringPadding="p-[2.5px]"
+                    innerClassName="h-10 w-10 bg-[#034E18] group-hover:bg-[#045F1E] transition-colors"
+                    className="shrink-0"
+                  >
+                    <Banknote className="h-5 w-5 text-[#C9E828] stroke-[1.9] transition-all duration-200 group-hover:scale-110 group-hover:text-[#FACC15]" />
+                  </GlowingOrbitalRing>
                   <div className="leading-tight">
                     <span className="block text-[15px] font-extrabold transition-colors duration-200 group-hover:text-[#FACC15]">
                       Cash
@@ -2188,7 +2361,14 @@ export default function App() {
                   onClick={() => navigate({ type: 'nav', pageId: 'hakeem-consult' })}
                   className="group flex w-full items-center justify-center gap-2.5 rounded-xl px-3 py-2 text-left text-white transition-all duration-200 hover:-translate-y-0.5 hover:bg-white/10 hover:ring-1 hover:ring-[#C9E828]/45 hover:shadow-md cursor-pointer"
                 >
-                  <Headphones className="h-8 w-8 shrink-0 text-[#C9E828] stroke-[1.75] transition-all duration-200 group-hover:scale-110 group-hover:text-[#FACC15]" />
+                  <GlowingOrbitalRing
+                    tone="gold"
+                    ringPadding="p-[2.5px]"
+                    innerClassName="h-10 w-10 bg-[#034E18] group-hover:bg-[#045F1E] transition-colors"
+                    className="shrink-0"
+                  >
+                    <Headphones className="h-5 w-5 text-[#C9E828] stroke-[1.9] transition-all duration-200 group-hover:scale-110 group-hover:text-[#FACC15]" />
+                  </GlowingOrbitalRing>
                   <div className="leading-tight">
                     <span className="block text-[15px] font-extrabold tabular-nums transition-colors duration-200 group-hover:text-[#FACC15]">
                       24/7
@@ -2347,10 +2527,16 @@ export default function App() {
       {/* 9b. AI Recommended Remedies For You */}
       {isSectionEnabled('ai_recommended') && (
         <section className="bg-[#F2FBF0] dark:bg-[#0B2212] py-6 px-4 border-y border-[#DCE5DD] dark:border-emerald-900">
-          <div className="mx-auto max-w-[1040px]">
+          <SectionReveal className="mx-auto max-w-[1040px]">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div className="flex items-center gap-2">
-                <Sparkles className="h-5 w-5 text-[#0AA725]" />
+                <motion.span
+                  animate={{ rotate: [0, 8, -8, 0] }}
+                  transition={{ duration: 4.5, repeat: Infinity, ease: 'easeInOut' }}
+                  className="inline-flex"
+                >
+                  <Sparkles className="h-5 w-5 text-[#0AA725]" />
+                </motion.span>
                 <h2 className="text-lg sm:text-xl font-extrabold text-[#023F12] dark:text-white">
                   {lang === 'ur' ? t.aiRecommended : getSectionTitle('ai_recommended', 'AI Recommended Remedies For You')}
                 </h2>
@@ -2362,74 +2548,96 @@ export default function App() {
                   'Digestion & Gut',
                   'Energy & Vitality',
                 ].map((goalOpt) => (
-                  <button
+                  <motion.button
                     key={goalOpt}
                     type="button"
+                    whileHover={{ y: -1.5 }}
+                    whileTap={{ scale: 0.95 }}
                     onClick={() => fetchAiRecommendations(goalOpt)}
                     className={`rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
                       aiGoal === goalOpt && aiRecIds.length > 0
-                        ? 'bg-[#024414] text-white'
+                        ? 'bg-[#024414] text-white shadow-xs'
                         : 'border border-[#0AA725]/40 bg-white dark:bg-[#0D2112] text-[#024414] dark:text-[#86EFAC] hover:bg-[#EFF9EE]'
                     }`}
                   >
                     {goalOpt}
-                  </button>
+                  </motion.button>
                 ))}
-                <button
+                <motion.button
                   type="button"
+                  whileHover={{ y: -1.5, scale: 1.02 }}
+                  whileTap={{ scale: 0.95 }}
                   disabled={aiRecLoading}
                   onClick={() => fetchAiRecommendations()}
-                  className="rounded-full bg-[#0AA725] px-3.5 py-1 text-[11px] font-extrabold text-white hover:bg-[#098d20] disabled:opacity-60"
+                  className="btn-sheen rounded-full bg-[#0AA725] px-3.5 py-1 text-[11px] font-extrabold text-white hover:bg-[#098d20] disabled:opacity-60 transition-colors"
                 >
                   {aiRecLoading ? 'Asking AI...' : 'Get AI Picks'}
-                </button>
+                </motion.button>
               </div>
             </div>
 
-            {aiRecReason && (
-              <div className="mb-3 rounded-xl border border-[#CBE7C8] bg-white dark:bg-[#0D2112] px-4 py-2.5 text-xs font-semibold text-[#024414] dark:text-[#86EFAC]">
-                <strong>AI Hikmat Advisor:</strong> {aiRecReason}
-              </div>
-            )}
-            {aiRecError && (
-              <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-800">
-                {aiRecError} Showing curated top remedies below.
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {aiDisplayProducts.map((item) => (
-                <div
-                  key={`ai-${item.id}`}
-                  className="group flex flex-col justify-between rounded-xl border border-gray-200 dark:border-emerald-800 bg-white dark:bg-[#0D2112] p-3 shadow-xs hover:border-[#0AA725]"
+            <AnimatePresence>
+              {aiRecReason && (
+                <motion.div
+                  initial={{ opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.25, ease: EASE_OUT_EXPO }}
+                  className="mb-3 rounded-xl border border-[#CBE7C8] bg-white dark:bg-[#0D2112] px-4 py-2.5 text-xs font-semibold text-[#024414] dark:text-[#86EFAC]"
                 >
-                  <button type="button" onClick={() => openQuickView(item)} className="text-left">
-                    <div className="flex h-24 items-center justify-center rounded-lg bg-white p-1.5 overflow-hidden">
-                      <img
-                        src={item.image}
-                        alt={item.title}
-                        referrerPolicy="no-referrer"
-                        className="max-h-full w-full object-contain group-hover:scale-105 transition-transform duration-300"
-                      />
-                    </div>
-                    <p className="mt-2 line-clamp-1 text-xs font-extrabold text-[#142314] dark:text-white">
-                      {item.title}
-                    </p>
-                    <p className="mt-0.5 text-xs font-extrabold text-[#024414] dark:text-[#FACC15] tabular-nums">
-                      {formatCurrency(item.price, settings.currency)}
-                    </p>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => addToCart(item, false)}
-                    className="btn-sheen mt-2.5 w-full rounded-md bg-[#023F12] py-1.5 text-[11px] font-bold text-white hover:bg-[#055819]"
+                  <strong>AI Hikmat Advisor:</strong> {aiRecReason}
+                </motion.div>
+              )}
+              {aiRecError && (
+                <motion.div
+                  initial={{ opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.25, ease: EASE_OUT_EXPO }}
+                  className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-800"
+                >
+                  {aiRecError} Showing curated top remedies below.
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <StaggerGrid className="grid grid-cols-2 gap-3 sm:grid-cols-4" stagger={0.055}>
+              {aiDisplayProducts.map((item) => (
+                <StaggerItem key={`ai-${item.id}`}>
+                  <motion.div
+                    whileHover={{ y: -4 }}
+                    transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
+                    className="group flex h-full flex-col justify-between rounded-xl border border-gray-200 dark:border-emerald-800 bg-white dark:bg-[#0D2112] p-3 shadow-xs hover:border-[#0AA725] hover:shadow-md transition-all duration-200"
                   >
-                    {t.addToCart}
-                  </button>
-                </div>
+                    <button type="button" onClick={() => openQuickView(item)} className="text-left">
+                      <div className="flex h-24 items-center justify-center rounded-lg bg-white p-1.5 overflow-hidden">
+                        <img
+                          src={item.image}
+                          alt={item.title}
+                          referrerPolicy="no-referrer"
+                          className="max-h-full w-full object-contain group-hover:scale-[1.06] transition-transform duration-300"
+                        />
+                      </div>
+                      <p className="mt-2 line-clamp-1 text-xs font-extrabold text-[#142314] dark:text-white group-hover:text-[#023F12] dark:group-hover:text-[#FACC15] transition-colors">
+                        {item.title}
+                      </p>
+                      <p className="mt-0.5 text-xs font-extrabold text-[#024414] dark:text-[#FACC15] tabular-nums">
+                        {formatCurrency(item.price, settings.currency)}
+                      </p>
+                    </button>
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.96 }}
+                      onClick={() => addToCart(item, false)}
+                      className="btn-sheen mt-2.5 w-full rounded-md bg-[#023F12] py-1.5 text-[11px] font-bold text-white hover:bg-[#055819] transition-colors"
+                    >
+                      {t.addToCart}
+                    </motion.button>
+                  </motion.div>
+                </StaggerItem>
               ))}
-            </div>
-          </div>
+            </StaggerGrid>
+          </SectionReveal>
         </section>
       )}
 
@@ -2437,10 +2645,12 @@ export default function App() {
       {isSectionEnabled('top_brands') && (
         <section className="bg-white dark:bg-[#06140A] py-5 px-4">
           <div className="mx-auto max-w-[1040px]">
-            <h2 className="text-center text-base sm:text-lg font-extrabold text-[#142314] dark:text-white mb-4">
-              {lang === 'ur' ? t.topBrands : getSectionTitle('top_brands', 'Trusted Unani & Herbal Brands')}
-            </h2>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+            <SectionHeadingAnimated
+              title={lang === 'ur' ? t.topBrands : getSectionTitle('top_brands', 'Trusted Unani & Herbal Brands')}
+              lineClassName="h-[2px] w-12 sm:w-20 bg-[#276A31]"
+              headingClassName="text-base sm:text-lg font-extrabold text-[#142314] dark:text-white text-center"
+            />
+            <StaggerGrid className="grid grid-cols-2 sm:grid-cols-5 gap-2.5" stagger={0.05}>
               {[
                 'Karar Matab Classical',
                 'Karar Raw Herbs',
@@ -2448,17 +2658,21 @@ export default function App() {
                 'Karar Express Care',
                 'Tibb-e-Nabawi Selects',
               ].map((brandName) => (
-                <button
-                  key={brandName}
-                  type="button"
-                  onClick={() => navigate({ type: 'shop', query: brandName.split(' ')[1] || '' })}
-                  className="flex items-center justify-center gap-2 rounded-xl border border-gray-200 dark:border-emerald-900 bg-[#F9FCF8] dark:bg-[#0D2112] px-3 py-3 text-xs font-extrabold text-[#023F12] dark:text-[#86EFAC] hover:border-[#0AA725] transition-colors"
-                >
-                  <Award className="h-4 w-4 text-[#0AA725] shrink-0" />
-                  <span className="truncate">{brandName}</span>
-                </button>
+                <StaggerItem key={brandName}>
+                  <motion.button
+                    type="button"
+                    whileHover={{ y: -3, scale: 1.02 }}
+                    whileTap={{ scale: 0.97 }}
+                    transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
+                    onClick={() => navigate({ type: 'shop', query: brandName.split(' ')[1] || '' })}
+                    className="group flex w-full items-center justify-center gap-2 rounded-xl border border-gray-200 dark:border-emerald-900 bg-[#F9FCF8] dark:bg-[#0D2112] px-3 py-3 text-xs font-extrabold text-[#023F12] dark:text-[#86EFAC] hover:border-[#0AA725] hover:shadow-md transition-all duration-200"
+                  >
+                    <Award className="h-4 w-4 text-[#0AA725] shrink-0 transition-transform duration-200 group-hover:scale-110 group-hover:rotate-[-6deg]" />
+                    <span className="truncate">{brandName}</span>
+                  </motion.button>
+                </StaggerItem>
               ))}
-            </div>
+            </StaggerGrid>
           </div>
         </section>
       )}
@@ -2472,34 +2686,37 @@ export default function App() {
               lineClassName="h-[2px] w-12 sm:w-20 bg-[#276A31]"
               headingClassName="text-[18px] sm:text-[21px] font-extrabold text-[#142314] dark:text-white text-center"
             />
-            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
+            <StaggerGrid className="grid grid-cols-1 gap-3.5 md:grid-cols-3" stagger={0.07}>
               {reviews.slice(0, 3).map((rev) => (
-                <div
-                  key={rev.id}
-                  className="rounded-xl border border-gray-200 dark:border-emerald-900 bg-white dark:bg-[#0D2112] p-4 shadow-xs"
-                >
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-extrabold text-[#023F12] dark:text-white">{rev.userName}</span>
-                    <span className="rounded bg-[#EFF9EE] px-2 py-0.5 text-[10px] font-bold text-[#024414]">
-                      Verified Buyer
-                    </span>
-                  </div>
-                  <div className="mt-1.5 flex text-[#F5B400]">
-                    {Array.from({ length: rev.rating }).map((_, i) => (
-                      <Star key={i} className="h-3.5 w-3.5 fill-current" />
-                    ))}
-                  </div>
-                  <p className="mt-2 text-xs leading-relaxed text-gray-700 dark:text-emerald-100/80">
-                    &ldquo;{rev.comment}&rdquo;
-                  </p>
-                  {rev.productTitle && (
-                    <p className="mt-2 text-[11px] font-bold text-[#0AA725]">
-                      Product: {rev.productTitle}
+                <StaggerItem key={rev.id}>
+                  <motion.div
+                    whileHover={{ y: -4 }}
+                    transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
+                    className="h-full rounded-xl border border-gray-200 dark:border-emerald-900 bg-white dark:bg-[#0D2112] p-4 shadow-xs hover:border-[#0AA725]/60 hover:shadow-md transition-all duration-200"
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-extrabold text-[#023F12] dark:text-white">{rev.userName}</span>
+                      <span className="rounded bg-[#EFF9EE] px-2 py-0.5 text-[10px] font-bold text-[#024414]">
+                        Verified Buyer
+                      </span>
+                    </div>
+                    <div className="mt-1.5 flex text-[#F5B400]">
+                      {Array.from({ length: rev.rating }).map((_, i) => (
+                        <Star key={i} className="h-3.5 w-3.5 fill-current" />
+                      ))}
+                    </div>
+                    <p className="mt-2 text-xs leading-relaxed text-gray-700 dark:text-emerald-100/80">
+                      &ldquo;{rev.comment}&rdquo;
                     </p>
-                  )}
-                </div>
+                    {rev.productTitle && (
+                      <p className="mt-2 text-[11px] font-bold text-[#0AA725]">
+                        Product: {rev.productTitle}
+                      </p>
+                    )}
+                  </motion.div>
+                </StaggerItem>
               ))}
-            </div>
+            </StaggerGrid>
           </div>
         </section>
       )}
@@ -2574,34 +2791,38 @@ export default function App() {
       {/* 10b. Instagram & Botanical Community Moments */}
       {isSectionEnabled('instagram_social') && (
         <section className="bg-white dark:bg-[#06140A] py-6 px-4">
-          <div className="mx-auto max-w-[1040px]">
+          <SectionReveal className="mx-auto max-w-[1040px]">
             <div className="flex items-center justify-center gap-2 mb-4">
               <Instagram className="h-5 w-5 text-[#023F12] dark:text-[#86EFAC]" />
               <h2 className="text-base sm:text-lg font-extrabold text-[#142314] dark:text-white">
                 {lang === 'ur' ? t.socialTitle : getSectionTitle('instagram_social', 'Karar Matab Community & Botanical Moments')}
               </h2>
             </div>
-            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5">
+            <StaggerGrid className="grid grid-cols-3 sm:grid-cols-6 gap-2.5" stagger={0.045}>
               {products.slice(0, 6).map((p) => (
-                <button
-                  key={`soc-${p.id}`}
-                  type="button"
-                  onClick={() => openQuickView(p)}
-                  className="group relative aspect-square overflow-hidden rounded-xl border border-gray-200 dark:border-emerald-900 bg-[#F9FCF8] p-2"
-                >
-                  <img
-                    src={p.image}
-                    alt={p.title}
-                    referrerPolicy="no-referrer"
-                    className="h-full w-full object-contain transition-transform duration-300 group-hover:scale-110"
-                  />
-                  <div className="absolute inset-x-0 bottom-0 bg-[#023F12]/85 py-1 text-[10px] font-bold text-white opacity-0 group-hover:opacity-100 transition-opacity">
-                    View Remedy
-                  </div>
-                </button>
+                <StaggerItem key={`soc-${p.id}`}>
+                  <motion.button
+                    type="button"
+                    whileHover={{ y: -4, scale: 1.02 }}
+                    whileTap={{ scale: 0.97 }}
+                    transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
+                    onClick={() => openQuickView(p)}
+                    className="group relative aspect-square w-full overflow-hidden rounded-xl border border-gray-200 dark:border-emerald-900 bg-[#F9FCF8] p-2 hover:border-[#0AA725] hover:shadow-md transition-all"
+                  >
+                    <img
+                      src={p.image}
+                      alt={p.title}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-contain transition-transform duration-300 group-hover:scale-110"
+                    />
+                    <div className="absolute inset-x-0 bottom-0 translate-y-full group-hover:translate-y-0 bg-[#023F12]/90 py-1 text-[10px] font-bold text-white transition-transform duration-300">
+                      View Remedy
+                    </div>
+                  </motion.button>
+                </StaggerItem>
               ))}
-            </div>
-          </div>
+            </StaggerGrid>
+          </SectionReveal>
         </section>
       )}
 
@@ -2615,11 +2836,13 @@ export default function App() {
         <SectionReveal className="relative z-10 mx-auto grid max-w-[1040px] grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-12">
           {/* Brand Column */}
           <div className="lg:col-span-3 flex items-start gap-2.5">
-            <img
+            <motion.img
+              whileHover={{ rotate: -6, scale: 1.08 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 18 }}
               src="/assets/extracted/footer_leaf.png"
               alt="Karar Matab Leaf Emblem"
               referrerPolicy="no-referrer"
-              className="h-14 w-14 object-contain"
+              className="h-14 w-14 object-contain cursor-pointer"
             />
             <div className="leading-[1.08] pt-1">
               <span className="block text-[22px] font-extrabold">Karar</span>
@@ -2638,7 +2861,7 @@ export default function App() {
                     e.preventDefault();
                     navigate({ type: 'home' });
                   }}
-                  className="hover:text-[#FCE014]"
+                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
                 >
                   Home
                 </a>
@@ -2650,7 +2873,7 @@ export default function App() {
                     e.preventDefault();
                     navigate({ type: 'info', pageId: 'about' });
                   }}
-                  className="hover:text-[#FCE014]"
+                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
                 >
                   About Us
                 </a>
@@ -2662,7 +2885,7 @@ export default function App() {
                     e.preventDefault();
                     navigate({ type: 'nav', pageId: 'herbal-remedies' });
                   }}
-                  className="hover:text-[#FCE014]"
+                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
                 >
                   Our Products
                 </a>
@@ -2674,7 +2897,7 @@ export default function App() {
                     e.preventDefault();
                     navigate({ type: 'info', pageId: 'contact' });
                   }}
-                  className="hover:text-[#FCE014]"
+                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
                 >
                   Contact Us
                 </a>
@@ -2686,7 +2909,7 @@ export default function App() {
                     e.preventDefault();
                     navigate({ type: 'account' });
                   }}
-                  className="hover:text-[#FCE014]"
+                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
                 >
                   Customer Account
                 </a>
@@ -2698,7 +2921,7 @@ export default function App() {
                     e.preventDefault();
                     navigate({ type: 'admin' });
                   }}
-                  className="hover:text-[#FCE014]"
+                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
                 >
                   Admin Portal
                 </a>
@@ -2717,7 +2940,7 @@ export default function App() {
                     e.preventDefault();
                     navigate({ type: 'category', categoryId: 'cat-immunity' });
                   }}
-                  className="hover:text-[#FCE014]"
+                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
                 >
                   Immunity
                 </a>
@@ -2729,7 +2952,7 @@ export default function App() {
                     e.preventDefault();
                     navigate({ type: 'category', categoryId: 'cat-joint' });
                   }}
-                  className="hover:text-[#FCE014]"
+                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
                 >
                   Joint Care
                 </a>
@@ -2741,7 +2964,7 @@ export default function App() {
                     e.preventDefault();
                     navigate({ type: 'category', categoryId: 'cat-mens' });
                   }}
-                  className="hover:text-[#FCE014]"
+                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
                 >
                   Men&apos;s Health
                 </a>
@@ -2753,7 +2976,7 @@ export default function App() {
                     e.preventDefault();
                     navigate({ type: 'info', pageId: 'women' });
                   }}
-                  className="hover:text-[#FCE014]"
+                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
                 >
                   Women Care
                 </a>
@@ -2772,7 +2995,7 @@ export default function App() {
                     e.preventDefault();
                     navigate({ type: 'info', pageId: 'faqs' });
                   }}
-                  className="hover:text-[#FCE014]"
+                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
                 >
                   FAQs
                 </a>
@@ -2781,7 +3004,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => openTrackModal()}
-                  className="hover:text-[#FCE014]"
+                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
                 >
                   Track Order
                 </button>
@@ -2793,7 +3016,7 @@ export default function App() {
                     e.preventDefault();
                     navigate({ type: 'info', pageId: 'returns' });
                   }}
-                  className="hover:text-[#FCE014]"
+                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
                 >
                   Return Policy
                 </a>
@@ -2814,32 +3037,33 @@ export default function App() {
                 aria-label="Newsletter email"
                 className="w-full px-3 py-2 text-xs text-gray-800 placeholder-gray-500 focus:outline-none"
               />
-              <button
+              <motion.button
                 type="submit"
+                whileTap={{ scale: 0.94 }}
                 aria-label="Subscribe"
-                className="flex items-center justify-center bg-[#FADB65] px-3.5 text-base font-extrabold text-[#142314] hover:bg-[#f2cc40] transition-colors"
+                className="btn-sheen flex items-center justify-center bg-[#FADB65] px-3.5 text-base font-extrabold text-[#142314] hover:bg-[#f2cc40] transition-colors"
               >
                 &gt;
-              </button>
+              </motion.button>
             </form>
 
             {/* Payment Method Cards */}
             <div className="mt-4 flex items-center gap-2.5">
               {/* VISA */}
-              <div className="flex h-9 w-[66px] items-center justify-center rounded-md bg-white shadow-xs">
+              <div className="flex h-9 w-[66px] cursor-pointer items-center justify-center rounded-md bg-white shadow-xs transition-all duration-200 hover:-translate-y-1 hover:scale-105 hover:shadow-lg hover:ring-2 hover:ring-[#FCE014]/85">
                 <span className="text-[15px] font-black italic tracking-tight text-[#1A1F71]">
                   VISA
                 </span>
               </div>
               {/* Mastercard */}
-              <div className="flex h-9 w-[66px] items-center justify-center rounded-md bg-white shadow-xs">
+              <div className="flex h-9 w-[66px] cursor-pointer items-center justify-center rounded-md bg-white shadow-xs transition-all duration-200 hover:-translate-y-1 hover:scale-105 hover:shadow-lg hover:ring-2 hover:ring-[#FCE014]/85">
                 <div className="flex items-center">
                   <span className="h-5 w-5 rounded-full bg-[#EB001B]" />
                   <span className="-ml-2 h-5 w-5 rounded-full bg-[#F79E1B]/90" />
                 </div>
               </div>
               {/* DISCOVER */}
-              <div className="flex h-9 w-[66px] flex-col items-center justify-center rounded-md bg-white shadow-xs leading-none">
+              <div className="flex h-9 w-[66px] cursor-pointer flex-col items-center justify-center rounded-md bg-white shadow-xs leading-none transition-all duration-200 hover:-translate-y-1 hover:scale-105 hover:shadow-lg hover:ring-2 hover:ring-[#FCE014]/85">
                 <span className="text-[8.5px] font-black tracking-tight text-[#142314]">
                   DISCOVER
                 </span>
