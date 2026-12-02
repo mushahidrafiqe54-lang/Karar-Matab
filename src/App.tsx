@@ -925,7 +925,7 @@ export default function App() {
             <motion.form
               initial={false}
               animate={{
-                width: searchOpen ? '100%' : 42,
+                width: searchOpen ? '100%' : 46,
               }}
               transition={{ type: 'spring', stiffness: 320, damping: 28 }}
               onSubmit={(e) => {
@@ -941,16 +941,16 @@ export default function App() {
                   setSearchOpen(false);
                 }
               }}
-              className={`flex items-center overflow-hidden rounded-full transition-colors duration-300 ${
+              className={`flex items-center rounded-full transition-colors duration-300 ${
                 searchOpen
                   ? 'max-w-[460px] border-[1.5px] border-[#0AA725] bg-white dark:bg-[#0D2112] p-[3px] pr-2.5 shadow-[0_6px_20px_rgba(10,167,37,0.16)]'
-                  : 'h-[42px] border border-transparent bg-transparent p-[3px] justify-center'
+                  : 'h-[46px] border border-transparent bg-transparent p-0 justify-center'
               }`}
             >
               <motion.button
                 type="button"
                 whileHover={{ scale: 1.07 }}
-                whileTap={{ scale: 0.92 }}
+                whileTap={{ scale: 0.94 }}
                 onClick={() => {
                   if (!searchOpen) {
                     setSearchOpen(true);
@@ -963,9 +963,15 @@ export default function App() {
                 }}
                 aria-label={searchOpen ? 'Submit search' : 'Open search bar'}
                 aria-expanded={searchOpen}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-[#0BB829] to-[#024414] text-white shadow-[0_3px_10px_rgba(2,68,20,0.28)] ring-2 ring-[#0AA725]/25 cursor-pointer"
+                className="relative shrink-0 p-0.5 text-[#142314] dark:text-white hover:text-[#023F12] transition-colors cursor-pointer"
               >
-                <Search className="h-4 w-4 stroke-[2.4]" />
+                <GlowingOrbitalRing
+                  tone="emerald"
+                  ringPadding="p-[3px]"
+                  innerClassName="h-9 w-9 bg-white dark:bg-[#0D2112] shadow-xs"
+                >
+                  <Search className="h-[18px] w-[18px] stroke-[2.2]" />
+                </GlowingOrbitalRing>
               </motion.button>
 
               <AnimatePresence initial={false}>
@@ -975,7 +981,7 @@ export default function App() {
                     animate={{ opacity: 1, x: 0 }}
                     exit={{ opacity: 0, x: -8 }}
                     transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
-                    className="flex flex-1 items-center min-w-0 pl-2.5"
+                    className="flex flex-1 items-center min-w-0 overflow-hidden pl-2.5"
                   >
                     <input
                       ref={searchInputRef}
@@ -2835,18 +2841,20 @@ export default function App() {
         <FloatingBotanicalBackdrop variant="footer" />
         <SectionReveal className="relative z-10 mx-auto grid max-w-[1040px] grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-12">
           {/* Brand Column */}
-          <div className="lg:col-span-3 flex items-start gap-2.5">
-            <motion.img
-              whileHover={{ rotate: -6, scale: 1.08 }}
-              transition={{ type: 'spring', stiffness: 320, damping: 18 }}
-              src="/assets/extracted/footer_leaf.png"
-              alt="Karar Matab Leaf Emblem"
-              referrerPolicy="no-referrer"
-              className="h-14 w-14 object-contain cursor-pointer"
-            />
-            <div className="leading-[1.08] pt-1">
-              <span className="block text-[22px] font-extrabold">Karar</span>
-              <span className="block text-[22px] font-extrabold">Matab</span>
+          <div className="lg:col-span-3">
+            <div className="flex items-start gap-2.5">
+              <motion.img
+                whileHover={{ rotate: -6, scale: 1.08 }}
+                transition={{ type: 'spring', stiffness: 320, damping: 18 }}
+                src="/assets/extracted/footer_leaf.png"
+                alt="Karar Matab Leaf Emblem"
+                referrerPolicy="no-referrer"
+                className="h-14 w-14 object-contain"
+              />
+              <div className="leading-[1.08] pt-1">
+                <span className="block text-[22px] font-extrabold">Karar</span>
+                <span className="block text-[22px] font-extrabold">Matab</span>
+              </div>
             </div>
           </div>
 
