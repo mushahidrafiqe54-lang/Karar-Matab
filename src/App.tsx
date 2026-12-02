@@ -1531,21 +1531,64 @@ export default function App() {
                   </span>
                 </h1>
 
-                {/* Scalloped Yellow Sunburst Badge */}
-                <motion.div
-                  initial={{ scale: 0.72, rotate: -14, opacity: 0 }}
-                  animate={{ scale: 1, rotate: 0, opacity: 1 }}
-                  transition={{ type: 'spring', stiffness: 280, damping: 18, delay: 0.1 }}
-                  className="relative flex h-20 w-20 sm:h-24 sm:w-24 shrink-0 items-center justify-center select-none"
+                {/* Scalloped Yellow Sunburst Badge — drops from top to bottom on slide change & continuously spins */}
+                <motion.button
+                  key={`badge-${slide.id}`}
+                  type="button"
+                  initial={{ y: -95, opacity: 0, scale: 0.88 }}
+                  animate={{ y: 0, opacity: 1, scale: 1 }}
+                  exit={{ y: 24, opacity: 0, scale: 0.92 }}
+                  whileHover={{ scale: 1.07 }}
+                  whileTap={{ scale: 0.94 }}
+                  transition={{ type: 'spring', stiffness: 220, damping: 18, delay: 0.08 }}
+                  onClick={() => {
+                    if (slide.badgeValue === 'COD') {
+                      if (cart.length > 0) {
+                        navigate({ type: 'checkout' });
+                        showToast(
+                          `Free Cash on Delivery unlocked on orders Rs. ${settings.freeShippingThreshold.toLocaleString()}+!`
+                        );
+                      } else {
+                        const dealsEl = document.getElementById('todays-deals');
+                        if (dealsEl) {
+                          dealsEl.scrollIntoView({ behavior: 'smooth' });
+                        } else {
+                          navigate({ type: 'shop', query: '' });
+                        }
+                        showToast(
+                          `Shop Rs. ${settings.freeShippingThreshold.toLocaleString()}+ for Free Cash on Delivery!`
+                        );
+                      }
+                    } else {
+                      const dealsEl = document.getElementById('todays-deals');
+                      if (dealsEl) {
+                        dealsEl.scrollIntoView({ behavior: 'smooth' });
+                      } else {
+                        navigate({ type: 'shop', query: '' });
+                      }
+                      showToast(`Viewing ${slide.badgeTop} ${slide.badgeValue} ${slide.badgeBottom} Herbal Deals!`);
+                    }
+                  }}
+                  aria-label={`${slide.badgeTop} ${slide.badgeValue} ${slide.badgeBottom}`}
+                  className="relative flex h-20 w-20 sm:h-24 sm:w-24 shrink-0 items-center justify-center select-none cursor-pointer focus:outline-none"
                 >
                   <motion.div
-                    animate={{ scale: [1, 1.035, 1], rotate: [-1, 1.2, -1] }}
-                    transition={{ duration: 4.5, repeat: Infinity, ease: 'easeInOut' }}
+                    animate={{ scale: [1, 1.035, 1] }}
+                    transition={{ delay: 0.55, duration: 4.5, repeat: Infinity, ease: 'easeInOut' }}
                     className="relative flex h-full w-full items-center justify-center"
                   >
-                    <svg
+                    <motion.svg
+                      key={`starburst-${slide.id}`}
                       viewBox="0 0 100 100"
-                      className="absolute inset-0 h-full w-full drop-shadow-md"
+                      initial={{ rotate: 0 }}
+                      animate={{ rotate: 360 }}
+                      transition={{
+                        delay: 0.55,
+                        duration: 9,
+                        repeat: Infinity,
+                        ease: 'linear',
+                      }}
+                      className="absolute inset-0 h-full w-full drop-shadow-md will-change-transform"
                       aria-hidden="true"
                     >
                       <polygon
@@ -1554,7 +1597,7 @@ export default function App() {
                         strokeWidth="1.5"
                         points="50,2 58,10 69,5 73,16 85,15 84,27 95,31 90,42 98,50 90,58 95,69 84,73 85,85 73,84 69,95 58,90 50,98 42,90 31,95 27,84 15,85 16,73 5,69 10,58 2,50 10,42 5,31 16,27 15,15 27,16 31,5 42,10"
                       />
-                    </svg>
+                    </motion.svg>
                     <div className="relative z-10 flex flex-col items-center leading-none text-[#111111]">
                       <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider">
                         {slide.badgeTop}
@@ -1567,7 +1610,7 @@ export default function App() {
                       </span>
                     </div>
                   </motion.div>
-                </motion.div>
+                </motion.button>
               </div>
 
               <motion.div

@@ -17,6 +17,8 @@ import {
   Loader2,
   AlertCircle,
   CheckCircle2,
+  Mail,
+  ExternalLink,
 } from 'lucide-react';
 import { AdminLoginScreen } from './AdminLoginScreen';
 import {
@@ -65,6 +67,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [lowStockProducts, setLowStockProducts] = useState<StoreProduct[]>([]);
   const [orders, setOrders] = useState<(OrderRecord & { paymentMethod?: string })[]>([]);
   const [coupons, setCoupons] = useState<CouponRecord[]>([]);
+  const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+  const [emailActionNotice, setEmailActionNotice] = useState<{
+    trackingId: string;
+    customerName: string;
+    email: string;
+    sent: boolean;
+    provider?: string | null;
+    error?: string | null;
+    gmailUrl?: string;
+    mailtoUrl?: string;
+  } | null>(null);
 
   // Product Form State
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -326,24 +339,52 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleUpdateOrderStatus = async (trackingId: string, statusStep: number) => {
     if (!session?.token) return;
+    setUpdatingOrderId(trackingId);
     try {
-      const resp = await fetch(`/api/admin/orders/${trackingId}/status`, {
+      const resp = await fetch(`/api/admin/orders/${encodeURIComponent(trackingId)}/status`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${session.token}`,
         },
-        body: JSON.stringify({ statusStep }),
+        body: JSON.stringify({ statusStep, sendEmail: true }),
       });
+      const data = await resp.json().catch(() => ({}));
       if (!resp.ok) {
-        const errData = await resp.json().catch(() => ({}));
-        setSaveBanner({ type: 'error', text: errData.error || 'Could not update order status.' });
+        setSaveBanner({ type: 'error', text: data.error || 'Could not update order status.' });
         return;
       }
       await loadAdminOverview();
-      setSaveBanner({ type: 'success', text: `Order ${trackingId} status updated in Supabase!` });
+      setEmailActionNotice({
+        trackingId,
+        customerName: String(data.customerName || ''),
+        email: String(data.customerEmail || ''),
+        sent: Boolean(data.emailSent),
+        provider: data.emailProvider || null,
+        error: data.emailError || null,
+        gmailUrl: data.emailDraft?.gmailUrl || '',
+        mailtoUrl: data.emailDraft?.mailtoUrl || '',
+      });
+      if (data.emailSent && data.customerEmail) {
+        setSaveBanner({
+          type: 'success',
+          text: `Order ${trackingId} updated & full order email sent to ${data.customerEmail}!`,
+        });
+      } else if (data.customerEmail) {
+        setSaveBanner({
+          type: 'success',
+          text: `Order ${trackingId} updated! Click "Send via Gmail" below to email ${data.customerEmail} (or add SMTP/Resend keys in Secrets for auto-send).`,
+        });
+      } else {
+        setSaveBanner({
+          type: 'success',
+          text: `Order ${trackingId} updated! (Customer did not provide an email address on this order.)`,
+        });
+      }
     } catch {
       setSaveBanner({ type: 'error', text: 'Network error while updating order status.' });
+    } finally {
+      setUpdatingOrderId(null);
     }
   };
 
@@ -920,38 +961,118 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
             {tab === 'orders' && (
               <div className="space-y-3">
-                {orders.map((ord) => (
+                {emailActionNotice && (
                   <div
-                    key={ord.trackingId}
-                    className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-4"
+                    className={`rounded-2xl border p-4 text-xs ${
+                      emailActionNotice.sent
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200'
+                        : 'border-amber-200 bg-amber-50 text-amber-950 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200'
+                    }`}
                   >
-                    <div>
-                      <p className="text-sm font-extrabold text-[#024414] dark:text-[#FACC15] tabular-nums">
-                        {ord.trackingId} — {ord.customerName}
-                      </p>
-                      <p className="text-xs text-gray-500 mt-0.5">
-                        {ord.phone} · {ord.address} · {ord.paymentMethod?.toUpperCase()}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <span className="text-sm font-extrabold text-[#142314] dark:text-white tabular-nums">
-                        {formatCurrency(ord.total, settings.currency)}
-                      </span>
-                      <select
-                        value={ord.statusStep}
-                        onChange={(e) =>
-                          handleUpdateOrderStatus(ord.trackingId, Number(e.target.value))
-                        }
-                        className="rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-1.5 text-xs font-bold"
-                      >
-                        <option value={0}>Order Confirmed</option>
-                        <option value={1}>Herbal Lab Packed</option>
-                        <option value={2}>In Transit</option>
-                        <option value={3}>Delivered</option>
-                      </select>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="space-y-1">
+                        <p className="font-extrabold flex items-center gap-1.5">
+                          <Mail className="h-4 w-4" />
+                          {emailActionNotice.sent
+                            ? `Confirmation email sent automatically to ${emailActionNotice.email}`
+                            : emailActionNotice.email
+                            ? `Order ${emailActionNotice.trackingId} updated — ready to email ${emailActionNotice.email}`
+                            : `Order ${emailActionNotice.trackingId} updated (no customer email on file)`}
+                        </p>
+                        {!emailActionNotice.sent && emailActionNotice.error && (
+                          <p className="opacity-90">{emailActionNotice.error}</p>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {emailActionNotice.gmailUrl && (
+                          <a
+                            href={emailActionNotice.gmailUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-[#024414] px-3 py-1.5 text-xs font-extrabold text-white hover:bg-[#035d1c]"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                            Send via Gmail
+                          </a>
+                        )}
+                        {emailActionNotice.mailtoUrl && (
+                          <a
+                            href={emailActionNotice.mailtoUrl}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-current px-3 py-1.5 text-xs font-bold"
+                          >
+                            Open Email App
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setEmailActionNotice(null)}
+                          className="rounded-lg px-2 py-1 text-[11px] font-bold opacity-75 hover:opacity-100"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
                     </div>
                   </div>
-                ))}
+                )}
+
+                {orders.map((ord) => {
+                  const isUpdating = updatingOrderId === ord.trackingId;
+                  const targetConfirmStep = ord.statusStep === 1 ? 0 : ord.statusStep;
+                  return (
+                    <div
+                      key={ord.trackingId}
+                      className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-4"
+                    >
+                      <div className="space-y-1">
+                        <p className="text-sm font-extrabold text-[#024414] dark:text-[#FACC15] tabular-nums">
+                          {ord.trackingId} — {ord.customerName}
+                        </p>
+                        <p className="text-xs text-gray-500">
+                          {ord.phone} · {ord.email || 'No email provided'} · {ord.address} · {ord.paymentMethod?.toUpperCase()}
+                        </p>
+                        {Array.isArray(ord.items) && ord.items.length > 0 && (
+                          <p className="text-[11px] text-gray-600 dark:text-gray-400">
+                            Items:{' '}
+                            {ord.items
+                              .map((it) => `${it.title} x${it.quantity || 1}`)
+                              .join(', ')}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="text-sm font-extrabold text-[#142314] dark:text-white tabular-nums">
+                          {formatCurrency(ord.total, settings.currency)}
+                        </span>
+                        <select
+                          value={ord.statusStep}
+                          disabled={isUpdating}
+                          onChange={(e) =>
+                            handleUpdateOrderStatus(ord.trackingId, Number(e.target.value))
+                          }
+                          className="rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-1.5 text-xs font-bold disabled:opacity-60"
+                        >
+                          <option value={0}>Order Confirmed</option>
+                          <option value={1}>Herbal Lab Packed</option>
+                          <option value={2}>In Transit</option>
+                          <option value={3}>Delivered</option>
+                        </select>
+                        <button
+                          type="button"
+                          disabled={isUpdating}
+                          onClick={() => handleUpdateOrderStatus(ord.trackingId, targetConfirmStep)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#024414] px-3 py-1.5 text-xs font-extrabold text-white hover:bg-[#035c1c] disabled:opacity-60"
+                        >
+                          {isUpdating ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Mail className="h-3.5 w-3.5" />
+                          )}
+                          {ord.statusStep === 1 ? 'Confirm & Email' : 'Email Update'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
 

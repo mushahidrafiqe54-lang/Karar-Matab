@@ -22,14 +22,13 @@ export const CategoryIcon: React.FC<CategoryIconProps> = ({ id }) => {
             strokeLinejoin="round"
             aria-hidden="true"
           >
-            {/* Stomach / digestive icon */}
-            <path d="M29 14v5c0 2.5-6.5 4.5-6.5 11.5 0 4.5 3.5 7 9.5 7 4 0 6-2 6-5.5 0-3-2-5-5.5-5" />
-            <path d="M33.5 14v4.5c0 1.8 1.8 2.8 4 3.8 5.8 2.6 9.5 7.2 9.5 13.5 0 7.8-6.4 13.2-14.8 13.2-3.8 0-6.2-1.4-8.2-3.4-1.8-1.8-3.5-1.5-4.5.2l-1.5 2.7" />
-            <path d="M23.5 43.5c2-1.8 5-1.2 8.2-.2" />
-            <path d="M35.5 28.5c2.2 1 3.5 3 3.2 5.4" />
-            <path d="M32 30.5c1-1 2.2-1 3 0s2 1 3 0" />
-            <circle cx="34.5" cy="34.8" r="0.9" fill={strokeColor} stroke="none" />
-            <circle cx="37.5" cy="36.2" r="0.9" fill={strokeColor} stroke="none" />
+            {/* Classic stomach / gut care icon */}
+            <path d="M28.5 14v5.5c0 2.5 3.5 4.2 3.5 8 0 4-3.2 6.8-7.5 6.8-4.5 0-7.5 2.8-7.5 7.7v7" />
+            <path d="M33.5 14v4.2c0 1.4 1.2 2 2.8 1.8 6.8-.8 11.7 4.4 11.7 11.5 0 8.8-7.2 14.5-16.5 14.5-2.6 0-5-.7-7.2-1.8-1.4-.7-2.8.2-2.8 1.8v3" />
+            <path d="M34 31.5c1.2-1.2 2.6-1.2 3.6 0s2.4 1.2 3.6 0" />
+            <circle cx="34.5" cy="36.2" r="1" fill={strokeColor} stroke="none" />
+            <circle cx="38.2" cy="34.8" r="1" fill={strokeColor} stroke="none" />
+            <circle cx="36.8" cy="39" r="0.9" fill={strokeColor} stroke="none" />
           </svg>
         </div>
       );
@@ -47,16 +46,16 @@ export const CategoryIcon: React.FC<CategoryIconProps> = ({ id }) => {
             strokeLinejoin="round"
             aria-hidden="true"
           >
-            {/* Joint / knee icon */}
-            <path d="M26 15l7.5 12c1.2 2 1 4.4-.8 5.6-1.8 1.2-4.2.6-5.5-1.4L20 19" />
-            <path d="M30.5 15l6.8 11" />
-            <path d="M33.5 35.5c1.8-1.8 4.8-1.5 5.8 1 .7 1.8.7 4.2.7 6.8V50" />
-            <path d="M36.8 39.5V50" />
-            <path d="M40.5 36.5c1.6 1.8 2 4.5 2 8V50" />
-            <path d="M23.5 26c-2 2.5-2 6 0 8.5" />
-            <path d="M20.2 24c-2.8 3.6-2.8 8.8 0 12.5" />
-            <path d="M41.5 26c2 2.5 2 6 0 8.5" />
-            <path d="M44.8 24c2.8 3.6 2.8 8.8 0 12.5" />
+            {/* Knee joint & ligament/tendon icon */}
+            <path d="M21 50V35c0-2.5-.8-4.5-2-6.5" />
+            <path d="M25 50V34c0-3.5-1.5-6.5-4.5-10" />
+            <path d="M29.5 50V39c0-2.5 2.2-4 4.2-4s4.3 1.5 4.3 4v11" />
+            <path d="M34.5 50V40" />
+            <circle cx="35.5" cy="29.5" r="3.6" />
+            <path d="M24.5 18.5l7.5 8.5" />
+            <path d="M28 15.5l5.5 6.2" />
+            <path d="M32.5 14.5c5.2 4.8 8.5 10.2 8.5 17.5v18" />
+            <path d="M36.5 14.5c5.5 5.2 8.5 11 8.5 18.5v17" />
           </svg>
         </div>
       );

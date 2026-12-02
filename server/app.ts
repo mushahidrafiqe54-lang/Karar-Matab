@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
+import nodemailer from 'nodemailer';
 import { GoogleGenAI, Type } from '@google/genai';
 import {
   db,
@@ -291,6 +292,348 @@ function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFuncti
   }
   req.user = user;
   next();
+}
+
+const ORDER_STATUS_LABELS: Record<number, { label: string; headline: string; note: string }> = {
+  0: {
+    label: 'Order Confirmed',
+    headline: 'Your order has been confirmed!',
+    note: 'Our team at Karar Matab has confirmed your order and is preparing your herbal remedies for dispatch.',
+  },
+  1: {
+    label: 'Herbal Lab Packed',
+    headline: 'Your herbal package has been packed!',
+    note: 'Your Karar Matab herbal package has been freshly quality-checked and packed at our lab.',
+  },
+  2: {
+    label: 'In Transit',
+    headline: 'Your order is on the way!',
+    note: 'Your parcel has been handed over to the courier and is currently in transit to your address.',
+  },
+  3: {
+    label: 'Delivered',
+    headline: 'Your order has been delivered!',
+    note: 'Your Karar Matab parcel has been marked as delivered. JazakAllah for trusting Karar Matab.',
+  },
+};
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function isValidEmailAddress(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+function formatPkr(amount: unknown): string {
+  const num = Number(amount);
+  const safe = Number.isFinite(num) ? Math.round(num) : 0;
+  return `Rs. ${safe.toLocaleString('en-PK')}`;
+}
+
+interface OrderEmailDraft {
+  to: string;
+  subject: string;
+  text: string;
+  gmailUrl: string;
+  mailtoUrl: string;
+}
+
+function buildOrderEmailPayload(order: Record<string, any>, statusStep: number) {
+  const trackingId = String(order.tracking_id || order.trackingId || '').trim();
+  const customerName = String(order.customer_name || order.customerName || 'Valued Customer').trim();
+  const toEmail = String(order.email || '').trim();
+  const phone = String(order.phone || '').trim();
+  const address = String(order.shipping_address || order.address || '').trim();
+  const paymentMethod = String(order.payment_method || order.paymentMethod || 'cod').toUpperCase();
+  const subtotal = Number(order.subtotal ?? 0);
+  const shippingFee = Number(order.shipping_fee ?? order.shippingFee ?? 0);
+  const discountAmount = Number(order.discount_amount ?? order.discountAmount ?? 0);
+  const total = Number(order.total ?? 0);
+  const rawItems = order.items_json ?? order.items ?? [];
+  let items: Array<Record<string, any>> = [];
+  if (Array.isArray(rawItems)) {
+    items = rawItems;
+  } else if (typeof rawItems === 'string') {
+    try {
+      const parsed = JSON.parse(rawItems || '[]');
+      if (Array.isArray(parsed)) items = parsed;
+    } catch {
+      items = [];
+    }
+  }
+
+  const statusMeta = ORDER_STATUS_LABELS[statusStep] || ORDER_STATUS_LABELS[0];
+  const subject = `Order ${statusMeta.label} — ${trackingId} | Karar Matab`;
+
+  const itemsTextLines = items.length
+    ? items.map((item, idx) => {
+        const qty = Math.max(1, Math.round(Number(item.quantity) || 1));
+        const unitPrice = Number(item.price) || 0;
+        const meta = [item.packSize, item.variant].filter(Boolean).join(' / ');
+        return `${idx + 1}. ${String(item.title || 'Herbal Product')}${meta ? ` (${meta})` : ''} x${qty} — ${formatPkr(unitPrice * qty)}`;
+      })
+    : ['(Order items attached on store record)'];
+
+  const textLines = [
+    `Assalam-o-Alaikum ${customerName},`,
+    '',
+    statusMeta.headline,
+    statusMeta.note,
+    '',
+    '--- ORDER DETAILS ---',
+    `Tracking Number: ${trackingId}`,
+    `Order Status: ${statusMeta.label}`,
+    `Customer Name: ${customerName}`,
+    phone ? `Phone: ${phone}` : '',
+    `Payment Method: ${paymentMethod}`,
+    `Delivery Address: ${address}`,
+    '',
+    '--- ITEMS ORDERED ---',
+    ...itemsTextLines,
+    '',
+    subtotal > 0 ? `Subtotal: ${formatPkr(subtotal)}` : '',
+    shippingFee > 0 ? `Shipping Fee: ${formatPkr(shippingFee)}` : 'Shipping Fee: FREE',
+    discountAmount > 0 ? `Discount: -${formatPkr(discountAmount)}` : '',
+    `Total Amount: ${formatPkr(total)}`,
+    '',
+    `You can track your package anytime on Karar Matab using Tracking ID: ${trackingId}`,
+    '',
+    'JazakAllah,',
+    'Karar Matab Unani Herbal Care',
+  ].filter((line, idx, arr) => line !== '' || arr[idx - 1] !== '');
+
+  const text = textLines.join('\n');
+
+  const itemsHtmlRows = items.length
+    ? items
+        .map((item) => {
+          const qty = Math.max(1, Math.round(Number(item.quantity) || 1));
+          const unitPrice = Number(item.price) || 0;
+          const meta = [item.packSize, item.variant].filter(Boolean).join(' / ');
+          return `
+            <tr>
+              <td style="padding:10px 12px;border-bottom:1px solid #e5ece6;font-size:13px;color:#142314;">
+                <strong>${escapeHtml(item.title || 'Herbal Product')}</strong>
+                ${meta ? `<div style="font-size:11px;color:#5f6f61;margin-top:2px;">${escapeHtml(meta)}</div>` : ''}
+              </td>
+              <td style="padding:10px 12px;border-bottom:1px solid #e5ece6;font-size:13px;color:#142314;text-align:center;">${qty}</td>
+              <td style="padding:10px 12px;border-bottom:1px solid #e5ece6;font-size:13px;color:#024414;font-weight:700;text-align:right;">${escapeHtml(formatPkr(unitPrice * qty))}</td>
+            </tr>`;
+        })
+        .join('')
+    : `<tr><td colspan="3" style="padding:10px 12px;font-size:13px;color:#5f6f61;">Order items saved under tracking ID ${escapeHtml(trackingId)}.</td></tr>`;
+
+  const html = `
+  <div style="font-family:Inter,Arial,sans-serif;background:#f5f8f5;padding:24px 12px;color:#142314;">
+    <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #d7e5d9;border-radius:16px;overflow:hidden;">
+      <div style="background:#024414;padding:20px 24px;color:#ffffff;">
+        <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#FACC15;font-weight:700;">Karar Matab Unani Herbal Care</div>
+        <h1 style="margin:6px 0 0;font-size:22px;line-height:1.25;">${escapeHtml(statusMeta.headline)}</h1>
+      </div>
+      <div style="padding:22px 24px;">
+        <p style="margin:0 0 12px;font-size:14px;line-height:1.6;">Assalam-o-Alaikum <strong>${escapeHtml(customerName)}</strong>,</p>
+        <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#394a3b;">${escapeHtml(statusMeta.note)}</p>
+
+        <div style="background:#f6fcf5;border:1px solid #cbe7c8;border-radius:12px;padding:14px 16px;margin-bottom:18px;font-size:13px;">
+          <div style="margin-bottom:6px;"><strong>Tracking Number:</strong> <span style="color:#024414;font-weight:800;">${escapeHtml(trackingId)}</span></div>
+          <div style="margin-bottom:6px;"><strong>Order Status:</strong> <span style="color:#0AA725;font-weight:700;">${escapeHtml(statusMeta.label)}</span></div>
+          ${phone ? `<div style="margin-bottom:6px;"><strong>Phone:</strong> ${escapeHtml(phone)}</div>` : ''}
+          <div style="margin-bottom:6px;"><strong>Payment Method:</strong> ${escapeHtml(paymentMethod)}</div>
+          <div><strong>Delivery Address:</strong> ${escapeHtml(address)}</div>
+        </div>
+
+        <table style="width:100%;border-collapse:collapse;margin-bottom:16px;">
+          <thead>
+            <tr style="background:#eef5ef;">
+              <th style="padding:9px 12px;text-align:left;font-size:12px;color:#024414;">Item</th>
+              <th style="padding:9px 12px;text-align:center;font-size:12px;color:#024414;">Qty</th>
+              <th style="padding:9px 12px;text-align:right;font-size:12px;color:#024414;">Price</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${itemsHtmlRows}
+          </tbody>
+        </table>
+
+        <div style="border-top:1px solid #e5ece6;padding-top:12px;font-size:13px;">
+          ${subtotal > 0 ? `<div style="display:flex;justify-content:space-between;margin-bottom:4px;"><span>Subtotal</span><span>${escapeHtml(formatPkr(subtotal))}</span></div>` : ''}
+          <div style="display:flex;justify-content:space-between;margin-bottom:4px;"><span>Shipping</span><span>${shippingFee > 0 ? escapeHtml(formatPkr(shippingFee)) : 'FREE'}</span></div>
+          ${discountAmount > 0 ? `<div style="display:flex;justify-content:space-between;margin-bottom:4px;color:#0AA725;"><span>Discount</span><span>-${escapeHtml(formatPkr(discountAmount))}</span></div>` : ''}
+          <div style="display:flex;justify-content:space-between;margin-top:8px;padding-top:8px;border-top:1px solid #e5ece6;font-size:16px;font-weight:800;color:#024414;">
+            <span>Total</span>
+            <span>${escapeHtml(formatPkr(total))}</span>
+          </div>
+        </div>
+
+        <p style="margin:18px 0 0;font-size:12px;color:#5f6f61;line-height:1.5;">
+          Track your package anytime on Karar Matab with Tracking ID <strong>${escapeHtml(trackingId)}</strong>.
+        </p>
+      </div>
+    </div>
+  </div>`;
+
+  const gmailUrl = isValidEmailAddress(toEmail)
+    ? `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(toEmail)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`
+    : '';
+  const mailtoUrl = isValidEmailAddress(toEmail)
+    ? `mailto:${encodeURIComponent(toEmail)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`
+    : '';
+
+  const emailDraft: OrderEmailDraft = {
+    to: toEmail,
+    subject,
+    text,
+    gmailUrl,
+    mailtoUrl,
+  };
+
+  return { toEmail, subject, text, html, emailDraft };
+}
+
+async function sendCustomerOrderEmail(
+  order: Record<string, any>,
+  statusStep: number
+): Promise<{
+  sent: boolean;
+  provider?: string;
+  error?: string;
+  emailDraft: OrderEmailDraft | null;
+}> {
+  const { toEmail, subject, text, html, emailDraft } = buildOrderEmailPayload(order, statusStep);
+  if (!isValidEmailAddress(toEmail)) {
+    return {
+      sent: false,
+      error: 'Customer did not enter a valid email address for this order.',
+      emailDraft: null,
+    };
+  }
+
+  const rawEmailFrom = process.env.EMAIL_FROM?.trim() || '';
+  const extractDomain = (addr: string): string => {
+    const match = addr.match(/@([^>\s]+)/);
+    return match ? match[1].toLowerCase() : '';
+  };
+  const UNVERIFIED_CONSUMER_DOMAINS = new Set([
+    'email.com',
+    'gmail.com',
+    'yahoo.com',
+    'hotmail.com',
+    'outlook.com',
+    'live.com',
+    'icloud.com',
+    'aol.com',
+    'mail.com',
+  ]);
+  const fromDomain = extractDomain(rawEmailFrom);
+  const canUseCustomResendFrom = Boolean(rawEmailFrom && fromDomain && !UNVERIFIED_CONSUMER_DOMAINS.has(fromDomain));
+  const resendFromCandidates = canUseCustomResendFrom
+    ? [rawEmailFrom, 'Karar Matab <onboarding@resend.dev>']
+    : ['Karar Matab <onboarding@resend.dev>'];
+
+  const providerErrors: string[] = [];
+  const resendApiKey = process.env.RESEND_API_KEY?.trim();
+
+  if (resendApiKey) {
+    for (const resendFrom of resendFromCandidates) {
+      try {
+        const resp = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${resendApiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: resendFrom,
+            to: [toEmail],
+            subject,
+            html,
+            text,
+          }),
+        });
+        if (resp.ok) {
+          return { sent: true, provider: 'resend', emailDraft };
+        }
+        const errBody = await resp.json().catch(() => ({}));
+        const msg =
+          (errBody as { message?: string; error?: string }).message ||
+          (errBody as { error?: string }).error ||
+          `Resend returned ${resp.status}`;
+        if (msg.toLowerCase().includes('domain is not verified') && resendFrom !== 'Karar Matab <onboarding@resend.dev>') {
+          continue;
+        }
+        providerErrors.push(`Resend: ${msg}`);
+        break;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Resend request failed';
+        providerErrors.push(`Resend: ${msg}`);
+        break;
+      }
+    }
+  }
+
+  const smtpUser = process.env.SMTP_USER?.trim();
+  const rawSmtpPass = process.env.SMTP_PASS?.trim() || '';
+  const smtpHost = process.env.SMTP_HOST?.trim() || 'smtp.gmail.com';
+  const smtpPass = smtpHost.includes('gmail') ? rawSmtpPass.replace(/\s+/g, '') : rawSmtpPass;
+
+  if (smtpUser && smtpPass) {
+    try {
+      const smtpPort = Number(process.env.SMTP_PORT) || 465;
+      const transporter = nodemailer.createTransport({
+        host: smtpHost,
+        port: smtpPort,
+        secure: smtpPort === 465,
+        auth: {
+          user: smtpUser,
+          pass: smtpPass,
+        },
+      });
+      const smtpFrom =
+        rawEmailFrom && extractDomain(rawEmailFrom) === extractDomain(smtpUser)
+          ? rawEmailFrom
+          : `"Karar Matab Unani Herbal Care" <${smtpUser}>`;
+
+      await transporter.sendMail({
+        from: smtpFrom,
+        to: toEmail,
+        subject,
+        text,
+        html,
+      });
+      return { sent: true, provider: 'smtp', emailDraft };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'SMTP delivery failed';
+      if (msg.includes('535') || msg.toLowerCase().includes('username and password not accepted')) {
+        providerErrors.push(
+          'Gmail SMTP login rejected (535-5.7.8): SMTP_PASS must be a 16-character Google App Password (with 2-Step Verification enabled), not your regular Gmail password.'
+        );
+      } else {
+        providerErrors.push(`SMTP: ${msg}`);
+      }
+    }
+  }
+
+  if (providerErrors.length > 0) {
+    return {
+      sent: false,
+      provider: 'manual',
+      error: `${providerErrors.join(' | ')} — Order status was saved. Use "Send via Gmail" below to send the email immediately.`,
+      emailDraft,
+    };
+  }
+
+  return {
+    sent: false,
+    provider: 'manual',
+    error: 'Automatic email service is not configured yet (add SMTP_USER & Google App Password in SMTP_PASS, or RESEND_API_KEY in Settings > Secrets). Use "Send via Gmail" below to send immediately.',
+    emailDraft,
+  };
 }
 
 function getGeminiClient(): GoogleGenAI | null {
@@ -1336,6 +1679,7 @@ router.post('/orders', async (req, res) => {
   res.status(201).json({
     trackingId,
     customerName,
+    email,
     phone,
     address: shippingAddress,
     billingAddress,
@@ -1631,6 +1975,7 @@ router.get('/admin/overview', requireAdmin, async (req: AuthenticatedRequest, re
           id: Number(o.id),
           trackingId: String(o.tracking_id),
           customerName: String(o.customer_name),
+          email: String(o.email || ''),
           phone: String(o.phone),
           address: String(o.shipping_address),
           paymentMethod: String(o.payment_method || 'cod'),
@@ -1678,6 +2023,7 @@ router.get('/admin/overview', requireAdmin, async (req: AuthenticatedRequest, re
       id: o.id,
       trackingId: o.tracking_id,
       customerName: o.customer_name,
+      email: String(o.email || ''),
       phone: o.phone,
       address: o.shipping_address,
       paymentMethod: o.payment_method,
@@ -2035,23 +2381,69 @@ router.get('/admin/products/export', requireAdmin, async (req: AuthenticatedRequ
 });
 
 router.put('/admin/orders/:trackingId/status', requireAdmin, async (req: AuthenticatedRequest, res) => {
-  const step = Math.min(3, Math.max(0, Math.round(toFiniteNumber(req.body?.statusStep, 1))));
+  const trackingId = typeof req.params.trackingId === 'string' ? req.params.trackingId.trim().toUpperCase() : '';
+  if (!trackingId) {
+    return res.status(400).json({ error: 'Valid tracking ID is required.' });
+  }
+  const step = Math.min(3, Math.max(0, Math.round(toFiniteNumber(req.body?.statusStep, 0))));
+  const shouldSendEmail = req.body?.sendEmail !== false;
   const { client: supa, hasAuthContext } = await getActiveSupabaseForUser(req.user);
   if (!hasAuthContext) {
     return res.status(401).json({ error: await getMissingSupabaseAuthError(req.user?.email) });
   }
-  const { error } = await supa
-    .from('orders')
-    .update({ status_step: step })
-    .eq('tracking_id', req.params.trackingId);
 
-  if (error) {
-    const formatted = formatSupabaseWriteError('Failed to update order status in Supabase', error);
+  const { data: supaOrder, error: fetchErr } = await supa
+    .from('orders')
+    .select('*')
+    .eq('tracking_id', trackingId)
+    .maybeSingle();
+
+  if (fetchErr) {
+    const formatted = formatSupabaseWriteError('Failed to fetch order from Supabase', fetchErr);
     return res.status(formatted.status).json({ error: formatted.error });
   }
 
-  db.prepare('UPDATE orders SET status_step = ? WHERE tracking_id = ?').run(step, req.params.trackingId);
-  res.json({ ok: true, statusStep: step });
+  const localOrder = db
+    .prepare('SELECT * FROM orders WHERE UPPER(tracking_id) = ?')
+    .get(trackingId) as Record<string, any> | undefined;
+
+  if (!supaOrder && !localOrder) {
+    return res.status(404).json({ error: `Order ${trackingId} not found.` });
+  }
+
+  if (supaOrder) {
+    const { error } = await supa
+      .from('orders')
+      .update({ status_step: step })
+      .eq('tracking_id', trackingId);
+
+    if (error) {
+      const formatted = formatSupabaseWriteError('Failed to update order status in Supabase', error);
+      return res.status(formatted.status).json({ error: formatted.error });
+    }
+  }
+
+  db.prepare('UPDATE orders SET status_step = ? WHERE UPPER(tracking_id) = ?').run(step, trackingId);
+
+  const orderForEmail: Record<string, any> = supaOrder || localOrder!;
+  if (!orderForEmail.email && localOrder?.email) {
+    orderForEmail.email = localOrder.email;
+  }
+
+  const emailResult = shouldSendEmail
+    ? await sendCustomerOrderEmail(orderForEmail, step)
+    : { sent: false, error: 'Email sending skipped by admin.', emailDraft: null };
+
+  res.json({
+    ok: true,
+    statusStep: step,
+    customerName: String(orderForEmail.customer_name || ''),
+    customerEmail: String(orderForEmail.email || ''),
+    emailSent: emailResult.sent,
+    emailProvider: emailResult.provider || null,
+    emailError: emailResult.error || null,
+    emailDraft: emailResult.emailDraft,
+  });
 });
 
 router.put('/admin/sections', requireAdmin, async (req: AuthenticatedRequest, res) => {

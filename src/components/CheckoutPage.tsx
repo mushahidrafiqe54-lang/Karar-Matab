@@ -180,6 +180,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
     const newOrder: OrderRecord = createdOrder || {
       trackingId: `KM-${Math.floor(10000 + Math.random() * 89999)}`,
       customerName: fullName.trim() || 'Guest Customer',
+      email: email.trim(),
       phone: phone.trim() || '0300-0000000',
       address: shippingFull,
       total,
@@ -439,7 +440,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="rounded-xl border border-gray-200 bg-white px-3.5 py-2 focus-within:border-[#024414] transition-colors">
                     <label className="block text-[11px] font-semibold text-gray-600">
-                      Email address (optional)
+                      Email address (for order confirmation email)
                     </label>
                     <input
                       type="email"

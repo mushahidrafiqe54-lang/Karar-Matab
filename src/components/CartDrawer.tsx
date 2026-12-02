@@ -30,6 +30,7 @@ export interface CartEntry {
 export interface OrderRecord {
   trackingId: string;
   customerName: string;
+  email?: string;
   phone: string;
   address: string;
   total: number;
