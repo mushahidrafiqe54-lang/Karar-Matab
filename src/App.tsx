@@ -86,6 +86,7 @@ import { WebsiteQrShare } from './components/WebsiteQrShare';
 import { FooterSkywriting } from './components/FooterSkywriting';
 import { SignInModal } from './components/SignInModal';
 import { SignInRewardModal } from './components/ClaimRewardButton';
+import { PWAInstallButton, OfflineIndicator } from './components/PWAInstallButton';
 import { supabase, supabaseFetchStorefront, supabaseSignOut, supabaseUpdatePassword } from './lib/supabase';
 
 const DEFAULT_PRODUCTS: StoreProduct[] = ALL_PRODUCTS.map((p, idx) => ({
@@ -1350,7 +1351,7 @@ export default function App() {
               )}
             </AnimatePresence>
 
-            {/* Sign In Pill Button Right Next to Search Bar */}
+            {/* Sign In & Install App Pill Buttons Right Next to Search Bar */}
             <motion.button
               type="button"
               whileHover={{ scale: 1.04, y: -1 }}
@@ -1375,6 +1376,7 @@ export default function App() {
                 </>
               )}
             </motion.button>
+            <PWAInstallButton />
           </div>
 
           {/* Right Controls: Language, Theme, Account, Admin, Cart & Track Button */}
@@ -3660,6 +3662,7 @@ export default function App() {
         }}
       />
       <GlobalFlyToBagOverlay targetRef={headerCartBtnRef} />
+      <OfflineIndicator />
     </div>
     </MotionConfig>
   );

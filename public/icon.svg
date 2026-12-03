@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="leafTop" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#19C738" />
+      <stop offset="100%" stop-color="#058A1D" />
+    </linearGradient>
+    <linearGradient id="leafLeft" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0A8E24" />
+      <stop offset="100%" stop-color="#023F12" />
+    </linearGradient>
+    <linearGradient id="leafRight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6FE31F" />
+      <stop offset="100%" stop-color="#1EA824" />
+    </linearGradient>
+  </defs>
+
+  <!-- Circular Medallion Ring matching Windows/Android Desktop Shortcut Icon -->
+  <circle cx="256" cy="256" r="246" fill="#023F12" />
+  <circle cx="256" cy="256" r="234" fill="#0AA725" />
+  <circle cx="256" cy="256" r="218" fill="#FFFFFF" />
+
+  <!-- Three-Leaf Unani Botanical Emblem (Karar Matab) -->
+  <g transform="translate(256, 266)">
+    <path d="M 0 -160 C 46 -114 55 -50 0 -14 C -55 -50 -46 -114 0 -160 Z" fill="url(#leafTop)" />
+    <path d="M 0 -134 L 0 -20 M 0 -104 L -21 -120 M 0 -104 L 21 -120 M 0 -72 L -25 -90 M 0 -72 L 25 -90" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" fill="none" />
+
+    <path d="M -12 -7 C -9 -70 -64 -112 -128 -104 C -136 -34 -84 30 -12 48 Z" fill="url(#leafLeft)" />
+    <path d="M -16 32 L -104 -74 M -58 -18 L -100 -20 M -58 -18 L -56 -60 M -84 -50 L -112 -50" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" fill="none" />
+
+    <path d="M 12 2 C 12 -60 66 -104 128 -94 C 132 -25 82 36 12 52 Z" fill="url(#leafRight)" />
+    <path d="M 16 36 L 104 -68 M 58 -14 L 100 -16 M 58 -14 L 56 -56 M 86 -44 L 112 -44" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" fill="none" />
+  </g>
+</svg>
