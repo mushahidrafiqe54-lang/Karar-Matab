@@ -13,7 +13,8 @@ import {
 } from 'lucide-react';
 import { UserSession } from '../types/store';
 import { PullChainLamp } from './PullChainLamp';
-import { supabaseSignIn, supabaseSignUp } from '../lib/supabase';
+import { ClaimRewardButton } from './ClaimRewardButton';
+import { supabaseResetPassword, supabaseSignIn, supabaseSignUp } from '../lib/supabase';
 
 interface SavedQuickAccount {
   name: string;
@@ -91,6 +92,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
   const [passwordInput, setPasswordInput] = useState('');
   const [formLoading, setFormLoading] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [formNotice, setFormNotice] = useState<string | null>(null);
   const [savedAccounts, setSavedAccounts] = useState<SavedQuickAccount[]>([]);
   const [lightsOn, setLightsOn] = useState(true);
 
@@ -102,11 +104,13 @@ export const SignInModal: React.FC<SignInModalProps> = ({
       setPickerOpen(false);
       setActiveProvider(null);
       setFormError(null);
+      setFormNotice(null);
     } else {
       setPickerOpen(false);
       setActiveProvider(null);
       setEmailFormOpen(false);
       setFormError(null);
+      setFormNotice(null);
     }
   }, [isOpen]);
 
@@ -243,9 +247,41 @@ export const SignInModal: React.FC<SignInModalProps> = ({
     return null;
   };
 
+  const formatAuthError = (rawMsg: string): string => {
+    const lower = rawMsg.toLowerCase();
+    if (lower.includes('email not confirmed')) {
+      return `Please confirm the verification email sent to ${emailInput.trim()} before signing in.`;
+    }
+    if (lower.includes('invalid login credentials')) {
+      return 'Invalid email or password. New here? Click Create Account above, or use Forgot password below.';
+    }
+    return rawMsg;
+  };
+
+  const handleForgotPassword = async () => {
+    setFormError(null);
+    setFormNotice(null);
+    const cleanEmail = emailInput.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setFormError('Enter your email address above first to reset your password.');
+      return;
+    }
+    setFormLoading(true);
+    try {
+      await supabaseResetPassword(cleanEmail);
+      setFormNotice(`Password reset link sent to ${cleanEmail}. Please check your inbox.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to send password reset email.';
+      setFormError(msg);
+    } finally {
+      setFormLoading(false);
+    }
+  };
+
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    setFormNotice(null);
     if (passwordInput.trim().length < 8) {
       setFormError('Password must be at least 8 characters.');
       return;
@@ -288,9 +324,9 @@ export const SignInModal: React.FC<SignInModalProps> = ({
         return;
       }
 
-      // If server returned an explicit JSON validation/auth rejection (400/401/403/409), show it directly
+      // If server returned an explicit JSON validation/auth rejection (400/401/403/409/429), show it directly
       if (data?.error && resp.status < 500 && resp.status !== 404) {
-        setFormError(String(data.error));
+        setFormError(formatAuthError(String(data.error)));
         return;
       }
 
@@ -307,10 +343,8 @@ export const SignInModal: React.FC<SignInModalProps> = ({
         }
       } catch (supaErr) {
         const msg = supaErr instanceof Error ? supaErr.message : '';
-        if (msg.toLowerCase().includes('email not confirmed')) {
-          setFormError(`Please confirm the verification email sent to ${emailInput.trim()} before signing in.`);
-        } else if (msg) {
-          setFormError(msg);
+        if (msg) {
+          setFormError(formatAuthError(msg));
         } else {
           setFormError(
             emailMode === 'login'
@@ -341,7 +375,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
       } catch (supaErr) {
         const msg = supaErr instanceof Error ? supaErr.message : '';
         if (msg) {
-          setFormError(msg);
+          setFormError(formatAuthError(msg));
           return;
         }
       }
@@ -667,10 +701,30 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                     className="w-full rounded-lg border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#06140A] px-3 py-2 text-xs text-gray-900 dark:text-white focus:border-[#0AA725] focus:outline-none"
                   />
 
+                  {emailMode === 'login' && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={handleForgotPassword}
+                        disabled={formLoading}
+                        className="text-[11px] font-semibold text-[#023F12] dark:text-[#86EFAC] hover:underline cursor-pointer disabled:opacity-50"
+                      >
+                        Forgot password?
+                      </button>
+                    </div>
+                  )}
+
                   {formError && (
-                    <p className="flex items-center gap-1.5 text-[11px] font-semibold text-red-600">
-                      <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    <p className="flex items-start gap-1.5 text-[11px] font-semibold text-red-600">
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
                       <span>{formError}</span>
+                    </p>
+                  )}
+
+                  {formNotice && (
+                    <p className="flex items-start gap-1.5 text-[11px] font-semibold text-[#02661c] dark:text-[#4ADE80]">
+                      <Check className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                      <span>{formNotice}</span>
                     </p>
                   )}
 
@@ -692,7 +746,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
               )}
             </AnimatePresence>
 
-            {/* Bottom Signed-In Actions: Open Dashboard + Sign Out */}
+            {/* Bottom Signed-In Actions: Claim Reward + Open Dashboard + Sign Out */}
             <AnimatePresence>
               {isSignedIn && (
                 <motion.div
@@ -700,8 +754,10 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: 4 }}
                   transition={{ duration: 0.2 }}
-                  className="mt-3.5 flex items-center justify-center gap-4 text-xs"
+                  className="mt-4 flex flex-col items-center gap-3.5"
                 >
+                  <ClaimRewardButton userEmail={session?.email} pointsAmount={500} size="md" />
+                  <div className="flex items-center justify-center gap-4 text-xs">
                   <button
                     type="button"
                     onClick={() => {
@@ -720,6 +776,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                   >
                     Sign out
                   </button>
+                  </div>
                 </motion.div>
               )}
             </AnimatePresence>

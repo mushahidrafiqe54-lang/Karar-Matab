@@ -11,7 +11,7 @@ import {
   verifySecret,
   isSafeAssetOrHttpUrl,
   type ProductRow,
-} from './db';
+} from './db.js';
 import {
   supabaseServer,
   supabaseAdmin,
@@ -19,7 +19,7 @@ import {
   getValidSupabaseAdmin,
   checkSupabaseAdminHealth,
   supabaseAnonKey,
-} from './supabase';
+} from './supabase.js';
 
 seedDatabaseIfEmpty();
 
@@ -917,10 +917,17 @@ router.post('/auth/register', async (req, res) => {
           return res.status(409).json({ error: 'An account with this email already exists. Please sign in.' });
         }
         if (
-          !errLower.includes('rate limit') &&
-          !errLower.includes('sending confirmation') &&
-          !errLower.includes('email rate')
+          errLower.includes('rate limit') ||
+          errLower.includes('sending confirmation') ||
+          errLower.includes('email rate')
         ) {
+          if (process.env.VERCEL) {
+            return res.status(429).json({
+              error:
+                'Email confirmation limit reached. Please wait a few minutes, or disable Confirm Email in Supabase Auth settings.',
+            });
+          }
+        } else {
           return res.status(400).json({ error: supaRes.error.message });
         }
       } else if (supaRes.data?.user) {
@@ -1051,7 +1058,9 @@ router.post('/auth/login', async (req, res) => {
         error: `Please confirm the verification email sent to ${normalizedEmail} before signing in.`,
       });
     }
-    return res.status(401).json({ error: 'Invalid email or password.' });
+    return res.status(401).json({
+      error: 'Invalid email or password. New user? Switch to Create Account, or click Forgot password.',
+    });
   }
 
   const token = createSession({

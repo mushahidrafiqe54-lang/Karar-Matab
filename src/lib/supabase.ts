@@ -57,6 +57,21 @@ export async function supabaseGetSession() {
   return data.session;
 }
 
+export async function supabaseResetPassword(email: string) {
+  const redirectTo = typeof window !== 'undefined' ? window.location.origin : undefined;
+  const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
+    redirectTo,
+  });
+  if (error) throw error;
+}
+
+export async function supabaseUpdatePassword(newPassword: string) {
+  const { error } = await supabase.auth.updateUser({
+    password: newPassword.trim(),
+  });
+  if (error) throw error;
+}
+
 function mapSupabaseProduct(row: Record<string, any>): StoreProduct {
   const parseArr = (val: unknown, fallback: string[]): string[] => {
     if (Array.isArray(val)) return val.map(String);

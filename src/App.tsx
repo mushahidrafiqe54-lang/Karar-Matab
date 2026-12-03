@@ -85,7 +85,8 @@ import { AddToBagMorphButton, GlobalFlyToBagOverlay } from './components/AddToBa
 import { WebsiteQrShare } from './components/WebsiteQrShare';
 import { FooterSkywriting } from './components/FooterSkywriting';
 import { SignInModal } from './components/SignInModal';
-import { supabase, supabaseFetchStorefront } from './lib/supabase';
+import { SignInRewardModal } from './components/ClaimRewardButton';
+import { supabase, supabaseFetchStorefront, supabaseSignOut } from './lib/supabase';
 
 const DEFAULT_PRODUCTS: StoreProduct[] = ALL_PRODUCTS.map((p, idx) => ({
   id: p.id,
@@ -295,6 +296,7 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [pageLoading, setPageLoading] = useState(true);
   const [signInOpen, setSignInOpen] = useState(false);
+  const [rewardModalOpen, setRewardModalOpen] = useState(false);
   const qrSectionRef = useRef<HTMLDivElement | null>(null);
   const [qrForceOpenKey, setQrForceOpenKey] = useState(0);
   const [orders, setOrders] = useState<OrderRecord[]>([
@@ -386,9 +388,30 @@ export default function App() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reviews' }, () => fetchStorefront())
       .subscribe();
 
+    const { data: authSub } = supabase.auth.onAuthStateChange((event, supaSession) => {
+      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && supaSession?.user && supaSession.access_token) {
+        const u = supaSession.user;
+        const meta = u.user_metadata || {};
+        const email = String(u.email || '').trim().toLowerCase();
+        setSession((prev) =>
+          prev?.role === 'admin'
+            ? prev
+            : {
+                id: prev?.id ?? 1,
+                name: String(meta.name || email.split('@')[0] || 'Customer'),
+                email,
+                phone: String(meta.phone || ''),
+                role: 'customer',
+                token: supaSession.access_token,
+              }
+        );
+      }
+    });
+
     return () => {
       window.removeEventListener('focus', onFocus);
       supabase.removeChannel(channel);
+      authSub.subscription.unsubscribe();
     };
   }, [fetchStorefront, cartSessionKey]);
 
@@ -839,6 +862,7 @@ export default function App() {
         headers: { Authorization: `Bearer ${session.token}` },
       }).catch(() => {});
     }
+    supabaseSignOut().catch(() => {});
     setSession(null);
     setSavedAddresses([]);
     showToast('Signed out');
@@ -1759,6 +1783,9 @@ export default function App() {
             onLoginSuccess={(u) => {
               setSession(u);
               showToast(`Welcome back, ${u.name}!`);
+              if (u.role !== 'admin') {
+                setRewardModalOpen(true);
+              }
             }}
             onLogout={handleLogout}
             onBackHome={() => navigate({ type: 'home' })}
@@ -3488,7 +3515,11 @@ export default function App() {
         onClose={() => setSignInOpen(false)}
         onLoginSuccess={(user) => {
           setSession(user);
+          setSignInOpen(false);
           showToast(`Signed in as ${user.name}`);
+          if (user.role !== 'admin') {
+            window.setTimeout(() => setRewardModalOpen(true), 220);
+          }
         }}
         onLogout={() => {
           if (session?.token) {
@@ -3497,10 +3528,19 @@ export default function App() {
               headers: { Authorization: `Bearer ${session.token}` },
             }).catch(() => {});
           }
+          supabaseSignOut().catch(() => {});
           setSession(null);
+          setRewardModalOpen(false);
           showToast('Signed out');
         }}
         onOpenDashboard={() => navigate({ type: session?.role === 'admin' ? 'admin' : 'account' })}
+      />
+      <SignInRewardModal
+        isOpen={rewardModalOpen && Boolean(session?.token) && session?.role !== 'admin'}
+        userName={session?.name || 'Guest'}
+        userEmail={session?.email || ''}
+        onClose={() => setRewardModalOpen(false)}
+        onClaimed={(pts) => showToast(`+${pts} loyalty points claimed!`)}
       />
       <BasketBuilderModal
         basket={activeBasket}

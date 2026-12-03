@@ -19,7 +19,8 @@ import {
 import { OrderRecord } from './CartDrawer';
 import { formatCurrency } from '../i18n/translations';
 import { PullChainLamp } from './PullChainLamp';
-import { supabaseSignIn, supabaseSignUp } from '../lib/supabase';
+import { ClaimRewardButton, readUserRewardPoints } from './ClaimRewardButton';
+import { supabaseResetPassword, supabaseSignIn, supabaseSignUp } from '../lib/supabase';
 
 interface CustomerDashboardProps {
   session: UserSession | null;
@@ -56,8 +57,14 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
   const [lightsOn, setLightsOn] = useState(true);
+  const [rewardPoints, setRewardPoints] = useState<number>(0);
+
+  useEffect(() => {
+    setRewardPoints(readUserRewardPoints(session?.email));
+  }, [session?.email]);
 
   const [tab, setTab] = useState<'orders' | 'addresses' | 'wishlist' | 'recent'>('orders');
   const [orders, setOrders] = useState<OrderRecord[]>([]);
@@ -94,9 +101,40 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
     loadDashboard();
   }, [loadDashboard]);
 
+  const formatAuthError = (rawMsg: string): string => {
+    const lower = rawMsg.toLowerCase();
+    if (lower.includes('email not confirmed')) {
+      return `Please confirm the verification email sent to ${email.trim()} before signing in.`;
+    }
+    if (lower.includes('invalid login credentials')) {
+      return 'Invalid email or password. New user? Switch to Register above, or click Forgot password below.';
+    }
+    return rawMsg;
+  };
+
+  const handleForgotPassword = async () => {
+    setAuthError(null);
+    setAuthNotice(null);
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setAuthError('Enter your email address above first to reset your password.');
+      return;
+    }
+    setAuthLoading(true);
+    try {
+      await supabaseResetPassword(cleanEmail);
+      setAuthNotice(`Password reset link sent to ${cleanEmail}. Please check your inbox.`);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Unable to send password reset email.');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
+    setAuthNotice(null);
     if (password.trim().length < 8) {
       setAuthError('Password must be at least 8 characters.');
       return;
@@ -168,7 +206,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
       }
 
       if (data?.error && resp.status < 500 && resp.status !== 404) {
-        setAuthError(String(data.error));
+        setAuthError(formatAuthError(String(data.error)));
         return;
       }
 
@@ -180,11 +218,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
         }
       } catch (supaErr) {
         const msg = supaErr instanceof Error ? supaErr.message : '';
-        if (msg.toLowerCase().includes('email not confirmed')) {
-          setAuthError(`Please confirm the verification email sent to ${email.trim()} before signing in.`);
-        } else {
-          setAuthError(msg || 'Authentication failed.');
-        }
+        setAuthError(msg ? formatAuthError(msg) : 'Authentication failed.');
         return;
       }
 
@@ -199,7 +233,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
       } catch (supaErr) {
         const msg = supaErr instanceof Error ? supaErr.message : '';
         if (msg) {
-          setAuthError(msg);
+          setAuthError(formatAuthError(msg));
           return;
         }
       }
@@ -378,8 +412,25 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
                 />
               </div>
 
+              {authMode === 'login' && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleForgotPassword}
+                    disabled={authLoading}
+                    className="text-xs font-semibold text-[#024414] dark:text-[#86EFAC] hover:underline cursor-pointer disabled:opacity-50"
+                  >
+                    Forgot password?
+                  </button>
+                </div>
+              )}
+
               {authError && (
                 <p className="text-xs font-bold text-red-600">{authError}</p>
+              )}
+
+              {authNotice && (
+                <p className="text-xs font-bold text-[#02661c] dark:text-[#4ADE80]">{authNotice}</p>
               )}
 
               <button
@@ -409,17 +460,30 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
                   </h1>
                   <p className="text-xs text-gray-600 dark:text-gray-300">
                     {session.email} {session.phone ? `· ${session.phone}` : ''}
+                    {rewardPoints > 0 && (
+                      <span className="ml-2 inline-flex items-center rounded-md bg-amber-100 dark:bg-amber-900/40 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                        {rewardPoints} pts
+                      </span>
+                    )}
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={onLogout}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-4 py-2 text-xs font-bold text-gray-700 dark:text-gray-200 hover:border-red-500 hover:text-red-600"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                Sign Out
-              </button>
+              <div className="flex flex-wrap items-center gap-3">
+                <ClaimRewardButton
+                  userEmail={session.email}
+                  pointsAmount={500}
+                  size="md"
+                  onClaimed={(pts) => setRewardPoints((prev) => (prev > 0 ? prev : pts))}
+                />
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-4 py-2 text-xs font-bold text-gray-700 dark:text-gray-200 hover:border-red-500 hover:text-red-600"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  Sign Out
+                </button>
+              </div>
             </div>
 
             {/* Tabs */}
