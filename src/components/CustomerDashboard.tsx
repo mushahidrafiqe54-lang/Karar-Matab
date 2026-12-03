@@ -135,8 +135,12 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
     e.preventDefault();
     setAuthError(null);
     setAuthNotice(null);
-    if (password.trim().length < 8) {
+    if (authMode === 'register' && password.trim().length < 8) {
       setAuthError('Password must be at least 8 characters.');
+      return;
+    }
+    if (authMode === 'login' && !password.trim()) {
+      setAuthError('Please enter your password.');
       return;
     }
     setAuthLoading(true);
@@ -404,10 +408,10 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
                 <input
                   type="password"
                   required
-                  minLength={8}
+                  minLength={authMode === 'register' ? 8 : 1}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Minimum 8 characters"
+                  placeholder={authMode === 'register' ? 'Minimum 8 characters' : 'Enter your password'}
                   className="mt-1 w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-sm text-[#142314] dark:text-white"
                 />
               </div>

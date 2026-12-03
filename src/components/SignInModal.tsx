@@ -282,8 +282,12 @@ export const SignInModal: React.FC<SignInModalProps> = ({
     e.preventDefault();
     setFormError(null);
     setFormNotice(null);
-    if (passwordInput.trim().length < 8) {
+    if (emailMode === 'register' && passwordInput.trim().length < 8) {
       setFormError('Password must be at least 8 characters.');
+      return;
+    }
+    if (emailMode === 'login' && !passwordInput.trim()) {
+      setFormError('Please enter your password.');
       return;
     }
     setFormLoading(true);
@@ -694,10 +698,10 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                   <input
                     type="password"
                     required
-                    minLength={8}
+                    minLength={emailMode === 'register' ? 8 : 1}
                     value={passwordInput}
                     onChange={(e) => setPasswordInput(e.target.value)}
-                    placeholder="Password (min 8 chars)"
+                    placeholder={emailMode === 'register' ? 'Password (min 8 chars)' : 'Enter password'}
                     className="w-full rounded-lg border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#06140A] px-3 py-2 text-xs text-gray-900 dark:text-white focus:border-[#0AA725] focus:outline-none"
                   />
 
@@ -715,10 +719,24 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                   )}
 
                   {formError && (
-                    <p className="flex items-start gap-1.5 text-[11px] font-semibold text-red-600">
-                      <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-                      <span>{formError}</span>
-                    </p>
+                    <div className="space-y-1.5">
+                      <p className="flex items-start gap-1.5 text-[11px] font-semibold text-red-600">
+                        <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                        <span>{formError}</span>
+                      </p>
+                      {emailMode === 'login' && formError.toLowerCase().includes('invalid email or password') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEmailMode('register');
+                            setFormError(null);
+                          }}
+                          className="text-[11px] font-bold text-[#023F12] dark:text-[#86EFAC] hover:underline cursor-pointer"
+                        >
+                          Switch to Create Account with this email →
+                        </button>
+                      )}
+                    </div>
                   )}
 
                   {formNotice && (

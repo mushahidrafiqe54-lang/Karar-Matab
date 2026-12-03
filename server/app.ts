@@ -966,7 +966,7 @@ router.post('/auth/register', async (req, res) => {
     phone: cleanPhone,
     role: 'customer' as const,
   };
-  const token = createSession(userObj);
+  const token = createSession(userObj, true);
   res.json({
     id: userId,
     name: cleanName,
@@ -1063,16 +1063,19 @@ router.post('/auth/login', async (req, res) => {
     });
   }
 
-  const token = createSession({
-    id: userId,
-    supaId,
-    supaToken,
-    supaRefreshToken,
-    name: userName,
-    email: normalizedEmail,
-    phone: userPhone,
-    role: userRole,
-  });
+  const token = createSession(
+    {
+      id: userId,
+      supaId,
+      supaToken,
+      supaRefreshToken,
+      name: userName,
+      email: normalizedEmail,
+      phone: userPhone,
+      role: userRole,
+    },
+    true
+  );
 
   res.json({
     id: userId,

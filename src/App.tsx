@@ -86,7 +86,7 @@ import { WebsiteQrShare } from './components/WebsiteQrShare';
 import { FooterSkywriting } from './components/FooterSkywriting';
 import { SignInModal } from './components/SignInModal';
 import { SignInRewardModal } from './components/ClaimRewardButton';
-import { supabase, supabaseFetchStorefront, supabaseSignOut } from './lib/supabase';
+import { supabase, supabaseFetchStorefront, supabaseSignOut, supabaseUpdatePassword } from './lib/supabase';
 
 const DEFAULT_PRODUCTS: StoreProduct[] = ALL_PRODUCTS.map((p, idx) => ({
   id: p.id,
@@ -297,6 +297,10 @@ export default function App() {
   const [pageLoading, setPageLoading] = useState(true);
   const [signInOpen, setSignInOpen] = useState(false);
   const [rewardModalOpen, setRewardModalOpen] = useState(false);
+  const [recoveryOpen, setRecoveryOpen] = useState(false);
+  const [recoveryPassword, setRecoveryPassword] = useState('');
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const [recoverySaving, setRecoverySaving] = useState(false);
   const qrSectionRef = useRef<HTMLDivElement | null>(null);
   const [qrForceOpenKey, setQrForceOpenKey] = useState(0);
   const [orders, setOrders] = useState<OrderRecord[]>([
@@ -389,6 +393,11 @@ export default function App() {
       .subscribe();
 
     const { data: authSub } = supabase.auth.onAuthStateChange((event, supaSession) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setRecoveryError(null);
+        setRecoveryPassword('');
+        setRecoveryOpen(true);
+      }
       if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && supaSession?.user && supaSession.access_token) {
         const u = supaSession.user;
         const meta = u.user_metadata || {};
@@ -3542,6 +3551,82 @@ export default function App() {
         onClose={() => setRewardModalOpen(false)}
         onClaimed={(pts) => showToast(`+${pts} loyalty points claimed!`)}
       />
+      <AnimatePresence>
+        {recoveryOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[95] flex items-center justify-center bg-black/50 backdrop-blur-[4px] p-4"
+          >
+            <motion.form
+              initial={{ opacity: 0, scale: 0.94, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 8 }}
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setRecoveryError(null);
+                if (recoveryPassword.trim().length < 8) {
+                  setRecoveryError('New password must be at least 8 characters.');
+                  return;
+                }
+                setRecoverySaving(true);
+                try {
+                  await supabaseUpdatePassword(recoveryPassword.trim());
+                  setRecoveryOpen(false);
+                  setRecoveryPassword('');
+                  showToast('Password updated! You are signed in.');
+                  if (session && session.role !== 'admin') {
+                    setRewardModalOpen(true);
+                  }
+                } catch (err) {
+                  setRecoveryError(
+                    err instanceof Error ? err.message : 'Unable to update password right now.'
+                  );
+                } finally {
+                  setRecoverySaving(false);
+                }
+              }}
+              className="w-full max-w-[360px] rounded-2xl border border-[#CBE7C8] bg-white dark:bg-[#0D1E12] p-6 shadow-2xl space-y-3"
+            >
+              <h3 className="text-lg font-extrabold text-[#111827] dark:text-white">
+                Set New Password
+              </h3>
+              <p className="text-xs text-gray-500 dark:text-emerald-200/70">
+                Enter a new password (minimum 8 characters) to complete your account recovery.
+              </p>
+              <input
+                type="password"
+                required
+                minLength={8}
+                value={recoveryPassword}
+                onChange={(e) => setRecoveryPassword(e.target.value)}
+                placeholder="New password (min 8 chars)"
+                className="w-full rounded-lg border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#06140A] px-3 py-2 text-xs text-gray-900 dark:text-white focus:border-[#0AA725] focus:outline-none"
+              />
+              {recoveryError && (
+                <p className="text-xs font-semibold text-red-600">{recoveryError}</p>
+              )}
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setRecoveryOpen(false)}
+                  className="flex-1 rounded-xl border border-gray-300 dark:border-emerald-800 py-2 text-xs font-bold text-gray-700 dark:text-gray-200 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={recoverySaving}
+                  className="flex-1 rounded-xl bg-[#023F12] hover:bg-[#055a1c] py-2 text-xs font-bold text-white disabled:opacity-60 cursor-pointer"
+                >
+                  {recoverySaving ? 'Saving...' : 'Save Password'}
+                </button>
+              </div>
+            </motion.form>
+          </motion.div>
+        )}
+      </AnimatePresence>
       <BasketBuilderModal
         basket={activeBasket}
         onClose={() => setActiveBasket(null)}
