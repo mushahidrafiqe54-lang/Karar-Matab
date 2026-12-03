@@ -38,16 +38,31 @@ app.use((req, res, next) => {
 
 // Normalize request URL & body for Vercel Serverless environments
 app.use((req, _res, next) => {
-  const rawUrl = req.url || '/';
-  const matched = req.headers['x-matched-path'];
-  // Only apply x-matched-path if Express received '/' and matched is a real API sub-route (never overwrite with '/api/index')
-  if (
-    (rawUrl === '/' || rawUrl === '') &&
-    typeof matched === 'string' &&
-    matched.length > 0 &&
-    !matched.startsWith('/api/index')
-  ) {
-    req.url = matched;
+  try {
+    const parsed = new URL(req.url || '/', 'http://localhost');
+    const vpath = parsed.searchParams.get('__vpath');
+    if (vpath !== null) {
+      parsed.searchParams.delete('__vpath');
+      const cleanSub = vpath.replace(/^\/+/, '');
+      const qs = parsed.searchParams.toString();
+      req.url = `/api/${cleanSub}${qs ? `?${qs}` : ''}`;
+      return next();
+    }
+    if (parsed.pathname === '/' || parsed.pathname === '/api/index' || parsed.pathname === '/index') {
+      const candidateHeader =
+        req.headers['x-vercel-original-url'] ||
+        req.headers['x-forwarded-uri'] ||
+        req.headers['x-invoke-path'] ||
+        req.headers['x-matched-path'];
+      if (typeof candidateHeader === 'string' && candidateHeader.trim()) {
+        const cleanCandidate = candidateHeader.trim();
+        if (cleanCandidate.startsWith('/api/') && !cleanCandidate.startsWith('/api/index')) {
+          req.url = cleanCandidate;
+        }
+      }
+    }
+  } catch {
+    // keep req.url as-is
   }
   next();
 });
@@ -291,13 +306,37 @@ async function getMissingSupabaseAuthError(userEmail?: string): Promise<string> 
   return `Supabase write access is not authorized yet. Add a valid SUPABASE_SERVICE_ROLE_KEY in Settings > Secrets, OR create & Auto-Confirm ${targetEmail} in Supabase Auth → Users, run supabase-schema.sql, and sign in again.`;
 }
 
-function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   const user = resolveSessionUser(req);
-  if (!user) {
-    return res.status(401).json({ error: 'Authentication required. Please sign in.' });
+  if (user) {
+    req.user = user;
+    return next();
   }
-  req.user = user;
-  next();
+
+  const token = getBearerToken(req);
+  if (token && !token.startsWith('km.') && token.includes('.')) {
+    try {
+      const { data, error } = await supabaseServer.auth.getUser(token);
+      if (!error && data?.user) {
+        const meta = data.user.user_metadata || {};
+        const email = String(data.user.email || '').trim().toLowerCase();
+        req.user = {
+          id: 1,
+          supaId: data.user.id,
+          supaToken: token,
+          name: String(meta.name || email.split('@')[0] || 'Customer'),
+          email,
+          phone: String(meta.phone || ''),
+          role: 'customer',
+        };
+        return next();
+      }
+    } catch {
+      // fall through to 401
+    }
+  }
+
+  return res.status(401).json({ error: 'Authentication required. Please sign in.' });
 }
 
 function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction) {
@@ -813,50 +852,98 @@ router.post('/auth/register', async (req, res) => {
     typeof email !== 'string' ||
     typeof password !== 'string' ||
     !name.trim() ||
-    !email.trim() ||
+    !isValidEmailAddress(email.trim()) ||
     password.trim().length < 8
   ) {
     return res.status(400).json({ error: 'Name, valid email, and password (8+ chars) are required.' });
   }
   const normalizedEmail = email.trim().toLowerCase();
+  const cleanName = name.trim();
   const cleanPhone = typeof phone === 'string' ? phone.trim() : '';
+  const cleanPass = password.trim();
 
   let supaId: string | undefined;
   let supaToken: string | undefined;
   let supaRefreshToken: string | undefined;
 
-  try {
-    const supaRes = await supabaseServer.auth.signUp({
-      email: normalizedEmail,
-      password: password.trim(),
-      options: {
-        data: {
-          name: name.trim(),
+  const validAdmin = await getValidSupabaseAdmin();
+  if (validAdmin) {
+    try {
+      const created = await validAdmin.auth.admin.createUser({
+        email: normalizedEmail,
+        password: cleanPass,
+        email_confirm: true,
+        user_metadata: {
+          name: cleanName,
           phone: cleanPhone,
         },
-      },
-    });
-    if (supaRes.error) {
-      if (supaRes.error.message.toLowerCase().includes('already registered')) {
-        return res.status(409).json({ error: 'An account with this email already exists.' });
+      });
+      if (created.error) {
+        const msg = created.error.message.toLowerCase();
+        if (msg.includes('already') || msg.includes('exists') || msg.includes('registered')) {
+          return res.status(409).json({ error: 'An account with this email already exists. Please sign in.' });
+        }
+      } else if (created.data?.user) {
+        supaId = created.data.user.id;
+        const signInAfterCreate = await supabaseServer.auth.signInWithPassword({
+          email: normalizedEmail,
+          password: cleanPass,
+        });
+        if (signInAfterCreate.data?.session) {
+          supaToken = signInAfterCreate.data.session.access_token;
+          supaRefreshToken = signInAfterCreate.data.session.refresh_token;
+        }
       }
-    } else if (supaRes.data?.user) {
-      supaId = supaRes.data.user.id;
-      supaToken = supaRes.data.session?.access_token;
-      supaRefreshToken = supaRes.data.session?.refresh_token;
+    } catch (err) {
+      console.warn('[Supabase Admin register notice]', err);
     }
-  } catch (err) {
-    console.warn('[Supabase Auth register notice]', err);
+  }
+
+  if (!supaId) {
+    try {
+      const supaRes = await supabaseServer.auth.signUp({
+        email: normalizedEmail,
+        password: cleanPass,
+        options: {
+          data: {
+            name: cleanName,
+            phone: cleanPhone,
+          },
+        },
+      });
+      if (supaRes.error) {
+        const errLower = supaRes.error.message.toLowerCase();
+        if (errLower.includes('already registered') || errLower.includes('already exists')) {
+          return res.status(409).json({ error: 'An account with this email already exists. Please sign in.' });
+        }
+        if (
+          !errLower.includes('rate limit') &&
+          !errLower.includes('sending confirmation') &&
+          !errLower.includes('email rate')
+        ) {
+          return res.status(400).json({ error: supaRes.error.message });
+        }
+      } else if (supaRes.data?.user) {
+        if (Array.isArray(supaRes.data.user.identities) && supaRes.data.user.identities.length === 0) {
+          return res.status(409).json({ error: 'An account with this email already exists. Please sign in.' });
+        }
+        supaId = supaRes.data.user.id;
+        supaToken = supaRes.data.session?.access_token;
+        supaRefreshToken = supaRes.data.session?.refresh_token;
+      }
+    } catch (err) {
+      console.warn('[Supabase Auth register notice]', err);
+    }
   }
 
   const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(normalizedEmail);
   let userId = 1;
   if (!existing) {
-    const passwordHash = hashSecret(password);
+    const passwordHash = hashSecret(cleanPass);
     const now = new Date().toISOString();
     const result = db
       .prepare('INSERT INTO users (name, email, phone, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(name.trim(), normalizedEmail, cleanPhone, passwordHash, 'customer', now);
+      .run(cleanName, normalizedEmail, cleanPhone, passwordHash, 'customer', now);
     userId = Number(result.lastInsertRowid);
   } else {
     userId = Number((existing as { id: number }).id);
@@ -867,7 +954,7 @@ router.post('/auth/register', async (req, res) => {
     supaId,
     supaToken,
     supaRefreshToken,
-    name: name.trim(),
+    name: cleanName,
     email: normalizedEmail,
     phone: cleanPhone,
     role: 'customer' as const,
@@ -875,20 +962,22 @@ router.post('/auth/register', async (req, res) => {
   const token = createSession(userObj);
   res.json({
     id: userId,
-    name: name.trim(),
+    name: cleanName,
     email: normalizedEmail,
     phone: cleanPhone,
     role: 'customer',
     token,
+    needsEmailConfirmation: Boolean(supaId && !supaToken),
   });
 });
 
 router.post('/auth/login', async (req, res) => {
   const { email, password } = req.body || {};
-  if (typeof email !== 'string' || typeof password !== 'string') {
+  if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password.trim()) {
     return res.status(400).json({ error: 'Email and password are required.' });
   }
   const normalizedEmail = email.trim().toLowerCase();
+  const cleanPass = password.trim();
 
   let authenticated = false;
   let userRole: 'customer' | 'admin' = 'customer';
@@ -898,11 +987,12 @@ router.post('/auth/login', async (req, res) => {
   let supaId: string | undefined;
   let supaToken: string | undefined;
   let supaRefreshToken: string | undefined;
+  let supaErrorMsg = '';
 
   try {
     const supaRes = await supabaseServer.auth.signInWithPassword({
       email: normalizedEmail,
-      password: password.trim(),
+      password: cleanPass,
     });
     if (supaRes.data?.user) {
       authenticated = true;
@@ -927,16 +1017,18 @@ router.post('/auth/login', async (req, res) => {
           if (profile.role === 'admin') userRole = 'admin';
         }
       }
+    } else if (supaRes.error) {
+      supaErrorMsg = supaRes.error.message || '';
     }
-  } catch {
-    // fallback to local check
+  } catch (err) {
+    supaErrorMsg = err instanceof Error ? err.message : '';
   }
 
   const localUser = db
     .prepare('SELECT id, name, email, phone, password_hash, role FROM users WHERE email = ?')
     .get(normalizedEmail) as (AuthUser & { password_hash: string }) | undefined;
 
-  if (!authenticated && localUser && verifySecret(password, localUser.password_hash)) {
+  if (!authenticated && localUser && (verifySecret(cleanPass, localUser.password_hash) || verifySecret(password, localUser.password_hash))) {
     authenticated = true;
     userId = localUser.id;
     userName = localUser.name;
@@ -948,12 +1040,17 @@ router.post('/auth/login', async (req, res) => {
     } else {
       const insertRes = db
         .prepare('INSERT INTO users (name, email, phone, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(userName, normalizedEmail, userPhone, hashSecret(password), userRole, new Date().toISOString());
+        .run(userName, normalizedEmail, userPhone, hashSecret(cleanPass), userRole, new Date().toISOString());
       userId = Number(insertRes.lastInsertRowid);
     }
   }
 
   if (!authenticated) {
+    if (supaErrorMsg.toLowerCase().includes('email not confirmed')) {
+      return res.status(403).json({
+        error: `Please confirm the verification email sent to ${normalizedEmail} before signing in.`,
+      });
+    }
     return res.status(401).json({ error: 'Invalid email or password.' });
   }
 

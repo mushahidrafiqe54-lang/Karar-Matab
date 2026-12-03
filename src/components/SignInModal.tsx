@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { UserSession } from '../types/store';
 import { PullChainLamp } from './PullChainLamp';
+import { supabaseSignIn, supabaseSignUp } from '../lib/supabase';
 
 interface SavedQuickAccount {
   name: string;
@@ -176,7 +177,15 @@ export const SignInModal: React.FC<SignInModalProps> = ({
           password: randomPass,
         }),
       });
-      const data = await resp.json().catch(() => ({}));
+      const rawText = await resp.text();
+      let data: Record<string, any> = {};
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = {};
+        }
+      }
       if (resp.ok && data.token) {
         const userSession = data as UserSession;
         writeSavedAccount(userSession);
@@ -193,9 +202,54 @@ export const SignInModal: React.FC<SignInModalProps> = ({
     setActiveProvider(null);
   };
 
+  const tryDirectSupabaseAuth = async (): Promise<UserSession | null> => {
+    const cleanEmail = emailInput.trim().toLowerCase();
+    const cleanPassword = passwordInput.trim();
+    if (emailMode === 'login') {
+      const authData = await supabaseSignIn(cleanEmail, cleanPassword);
+      if (authData.user && authData.session?.access_token) {
+        const meta = authData.user.user_metadata || {};
+        return {
+          id: 1,
+          name: String(meta.name || cleanEmail.split('@')[0]),
+          email: cleanEmail,
+          phone: String(meta.phone || ''),
+          role: 'customer',
+          token: authData.session.access_token,
+        };
+      }
+      return null;
+    }
+
+    const signUpData = await supabaseSignUp(nameInput.trim(), cleanEmail, cleanPassword, phoneInput.trim());
+    if (signUpData.user && Array.isArray(signUpData.user.identities) && signUpData.user.identities.length === 0) {
+      throw new Error('An account with this email already exists. Please switch to Sign In.');
+    }
+    if (signUpData.user && signUpData.session?.access_token) {
+      return {
+        id: 1,
+        name: nameInput.trim(),
+        email: cleanEmail,
+        phone: phoneInput.trim(),
+        role: 'customer',
+        token: signUpData.session.access_token,
+      };
+    }
+    if (signUpData.user) {
+      throw new Error(
+        `Account created! Please check ${cleanEmail} and click the confirmation link before signing in.`
+      );
+    }
+    return null;
+  };
+
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    if (passwordInput.trim().length < 8) {
+      setFormError('Password must be at least 8 characters.');
+      return;
+    }
     setFormLoading(true);
     try {
       const endpoint = emailMode === 'login' ? '/api/auth/login' : '/api/auth/register';
@@ -214,19 +268,83 @@ export const SignInModal: React.FC<SignInModalProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok || !data.token) {
-        setFormError(data.error || 'Invalid email or password.');
+      const rawText = await resp.text();
+      let data: Record<string, any> | null = null;
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = null;
+        }
+      }
+
+      if (resp.ok && data?.token) {
+        const userSession = data as UserSession;
+        writeSavedAccount(userSession);
+        setSavedAccounts(readSavedAccounts());
+        setEmailFormOpen(false);
+        setPasswordInput('');
+        onLoginSuccess(userSession);
         return;
       }
 
-      const userSession = data as UserSession;
-      writeSavedAccount(userSession);
-      setSavedAccounts(readSavedAccounts());
-      setEmailFormOpen(false);
-      setPasswordInput('');
-      onLoginSuccess(userSession);
+      // If server returned an explicit JSON validation/auth rejection (400/401/403/409), show it directly
+      if (data?.error && resp.status < 500 && resp.status !== 404) {
+        setFormError(String(data.error));
+        return;
+      }
+
+      // If API route failed on Vercel/serverless (404, 5xx, or non-JSON), fall back to direct Supabase Auth
+      try {
+        const fallbackSession = await tryDirectSupabaseAuth();
+        if (fallbackSession?.token) {
+          writeSavedAccount(fallbackSession);
+          setSavedAccounts(readSavedAccounts());
+          setEmailFormOpen(false);
+          setPasswordInput('');
+          onLoginSuccess(fallbackSession);
+          return;
+        }
+      } catch (supaErr) {
+        const msg = supaErr instanceof Error ? supaErr.message : '';
+        if (msg.toLowerCase().includes('email not confirmed')) {
+          setFormError(`Please confirm the verification email sent to ${emailInput.trim()} before signing in.`);
+        } else if (msg) {
+          setFormError(msg);
+        } else {
+          setFormError(
+            emailMode === 'login'
+              ? 'Invalid email or password.'
+              : 'Could not create account. Please try again.'
+          );
+        }
+        return;
+      }
+
+      setFormError(
+        data?.error ||
+          (emailMode === 'login'
+            ? 'Invalid email or password.'
+            : 'Could not create account. Please check your details and try again.')
+      );
     } catch {
+      try {
+        const fallbackSession = await tryDirectSupabaseAuth();
+        if (fallbackSession?.token) {
+          writeSavedAccount(fallbackSession);
+          setSavedAccounts(readSavedAccounts());
+          setEmailFormOpen(false);
+          setPasswordInput('');
+          onLoginSuccess(fallbackSession);
+          return;
+        }
+      } catch (supaErr) {
+        const msg = supaErr instanceof Error ? supaErr.message : '';
+        if (msg) {
+          setFormError(msg);
+          return;
+        }
+      }
       setFormError('Could not connect to authentication server.');
     } finally {
       setFormLoading(false);

@@ -19,6 +19,7 @@ import {
 import { OrderRecord } from './CartDrawer';
 import { formatCurrency } from '../i18n/translations';
 import { PullChainLamp } from './PullChainLamp';
+import { supabaseSignIn, supabaseSignUp } from '../lib/supabase';
 
 interface CustomerDashboardProps {
   session: UserSession | null;
@@ -96,7 +97,52 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
+    if (password.trim().length < 8) {
+      setAuthError('Password must be at least 8 characters.');
+      return;
+    }
     setAuthLoading(true);
+
+    const tryDirectSupabase = async (): Promise<UserSession | null> => {
+      const cleanEmail = email.trim().toLowerCase();
+      const cleanPass = password.trim();
+      if (authMode === 'login') {
+        const res = await supabaseSignIn(cleanEmail, cleanPass);
+        if (res.user && res.session?.access_token) {
+          const meta = res.user.user_metadata || {};
+          return {
+            id: 1,
+            name: String(meta.name || cleanEmail.split('@')[0]),
+            email: cleanEmail,
+            phone: String(meta.phone || ''),
+            role: 'customer',
+            token: res.session.access_token,
+          };
+        }
+        return null;
+      }
+      const res = await supabaseSignUp(name.trim(), cleanEmail, cleanPass, phone.trim());
+      if (res.user && Array.isArray(res.user.identities) && res.user.identities.length === 0) {
+        throw new Error('An account with this email already exists. Please switch to Sign In.');
+      }
+      if (res.user && res.session?.access_token) {
+        return {
+          id: 1,
+          name: name.trim(),
+          email: cleanEmail,
+          phone: phone.trim(),
+          role: 'customer',
+          token: res.session.access_token,
+        };
+      }
+      if (res.user) {
+        throw new Error(
+          `Account created! Please check ${cleanEmail} and confirm your email before signing in.`
+        );
+      }
+      return null;
+    };
+
     try {
       const endpoint = authMode === 'login' ? '/api/auth/login' : '/api/auth/register';
       const resp = await fetch(endpoint, {
@@ -106,13 +152,57 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
           authMode === 'login' ? { email, password } : { name, email, phone, password }
         ),
       });
-      const data = await resp.json();
-      if (!resp.ok) {
-        setAuthError(data.error || 'Authentication failed.');
-      } else {
-        onLoginSuccess(data as UserSession);
+      const rawText = await resp.text();
+      let data: Record<string, any> | null = null;
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = null;
+        }
       }
+
+      if (resp.ok && data?.token) {
+        onLoginSuccess(data as UserSession);
+        return;
+      }
+
+      if (data?.error && resp.status < 500 && resp.status !== 404) {
+        setAuthError(String(data.error));
+        return;
+      }
+
+      try {
+        const fallbackSession = await tryDirectSupabase();
+        if (fallbackSession?.token) {
+          onLoginSuccess(fallbackSession);
+          return;
+        }
+      } catch (supaErr) {
+        const msg = supaErr instanceof Error ? supaErr.message : '';
+        if (msg.toLowerCase().includes('email not confirmed')) {
+          setAuthError(`Please confirm the verification email sent to ${email.trim()} before signing in.`);
+        } else {
+          setAuthError(msg || 'Authentication failed.');
+        }
+        return;
+      }
+
+      setAuthError(data?.error || 'Authentication failed.');
     } catch {
+      try {
+        const fallbackSession = await tryDirectSupabase();
+        if (fallbackSession?.token) {
+          onLoginSuccess(fallbackSession);
+          return;
+        }
+      } catch (supaErr) {
+        const msg = supaErr instanceof Error ? supaErr.message : '';
+        if (msg) {
+          setAuthError(msg);
+          return;
+        }
+      }
       setAuthError('Could not connect to authentication server.');
     } finally {
       setAuthLoading(false);
