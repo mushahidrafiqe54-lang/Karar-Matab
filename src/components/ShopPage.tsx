@@ -16,6 +16,7 @@ import { StoreProduct, StoreSettings, LanguageCode } from '../types/store';
 import { formatCurrency, TRANSLATIONS } from '../i18n/translations';
 import { HEALTH_CATEGORIES } from '../data/catalog';
 import { EASE_OUT_EXPO } from './MotionPrimitives';
+import { AddToBagMorphButton } from './AddToBagFly';
 
 interface ShopPageProps {
   products: StoreProduct[];
@@ -613,15 +614,14 @@ export const ShopPage: React.FC<ShopPageProps> = ({
                       </div>
 
                       <div className="mt-3 flex gap-2">
-                        <motion.button
-                          type="button"
-                          whileTap={{ scale: 0.96 }}
-                          onClick={() => onAddToCart(prod, false)}
-                          className="btn-sheen flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#033F12] px-3 py-2 text-xs font-bold text-white hover:bg-[#055819] transition-colors"
-                        >
-                          <ShoppingCart className="h-3.5 w-3.5" />
-                          {t.addToCart}
-                        </motion.button>
+                        <AddToBagMorphButton
+                          label={t.addToCart}
+                          productImage={prod.image}
+                          productTitle={prod.title}
+                          onAdd={() => onAddToCart(prod, false)}
+                          icon={<ShoppingCart className="h-3.5 w-3.5" />}
+                          className="btn-sheen flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#033F12] px-3 py-2 text-xs font-bold text-white hover:bg-[#055819] transition-colors cursor-pointer"
+                        />
                         <motion.button
                           type="button"
                           whileTap={{ scale: 0.96 }}

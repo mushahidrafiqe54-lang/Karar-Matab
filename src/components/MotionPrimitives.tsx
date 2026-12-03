@@ -635,4 +635,118 @@ export const GlowingOrbitalRing: React.FC<{
   );
 };
 
+function seededUnit(seed: number): number {
+  const raw = Math.sin(seed * 127.1 + 311.7) * 43758.5453123;
+  return raw - Math.floor(raw);
+}
+
+interface ScatterCustom {
+  seed: number;
+  order: number;
+  baseDelay: number;
+}
+
+const scatterCharVariants = {
+  hidden: ({ seed }: ScatterCustom) => ({
+    x: (seededUnit(seed * 3 + 1) - 0.5) * 92,
+    y: (seededUnit(seed * 3 + 2) - 0.5) * 76,
+    rotate: (seededUnit(seed * 3 + 3) - 0.5) * 58,
+    scale: 0.52 + seededUnit(seed * 3 + 4) * 0.84,
+    opacity: 0,
+    filter: 'blur(7px)',
+  }),
+  visible: ({ seed, order, baseDelay }: ScatterCustom) => {
+    const delay = baseDelay + order * 0.02 + seededUnit(seed * 7 + 5) * 0.11;
+    return {
+      x: 0,
+      y: 0,
+      rotate: 0,
+      scale: 1,
+      opacity: 1,
+      filter: 'blur(0px)',
+      transition: {
+        x: { type: 'spring' as const, stiffness: 185, damping: 16, mass: 0.78, delay },
+        y: { type: 'spring' as const, stiffness: 185, damping: 16, mass: 0.78, delay },
+        rotate: { type: 'spring' as const, stiffness: 175, damping: 15, mass: 0.78, delay },
+        scale: { type: 'spring' as const, stiffness: 195, damping: 16, mass: 0.78, delay },
+        opacity: { duration: 0.34, delay, ease: EASE_OUT_EXPO },
+        filter: { duration: 0.42, delay, ease: EASE_OUT_EXPO },
+      },
+    };
+  },
+  exit: ({ seed }: ScatterCustom) => {
+    const exitDelay = seededUnit(seed * 6 + 9) * 0.09;
+    return {
+      x: (seededUnit(seed * 4 + 11) - 0.5) * 108,
+      y: (seededUnit(seed * 4 + 12) - 0.5) * 82,
+      rotate: (seededUnit(seed * 4 + 13) - 0.5) * 66,
+      scale: 0.48 + seededUnit(seed * 4 + 14) * 0.72,
+      opacity: 0,
+      filter: 'blur(6px)',
+      transition: {
+        duration: 0.42,
+        delay: exitDelay,
+        ease: [0.32, 0, 0.67, 0] as [number, number, number, number],
+      },
+    };
+  },
+};
+
+export const KineticScatterLine: React.FC<{
+  text: string;
+  slideSeed?: number;
+  baseDelay?: number;
+  className?: string;
+}> = ({ text, slideSeed = 1, baseDelay = 0, className = '' }) => {
+  const hasJoinedScript = /[\u0600-\u06FF]/.test(text);
+  const words = text.split(' ');
+  let runningOrder = 0;
+
+  return (
+    <span className={`block ${className}`} aria-label={text}>
+      <span className="sr-only">{text}</span>
+      <span aria-hidden="true" className="inline-flex flex-wrap items-baseline gap-x-[0.27em]">
+        {words.map((word, wIdx) => {
+          if (hasJoinedScript) {
+            const idx = runningOrder++;
+            const seed = slideSeed * 1009 + wIdx * 37 + 13;
+            return (
+              <motion.span
+                key={`${wIdx}-${word}`}
+                variants={scatterCharVariants}
+                custom={{ seed, order: idx * 2, baseDelay }}
+                className="inline-block will-change-transform"
+              >
+                {word}
+              </motion.span>
+            );
+          }
+
+          const chars = Array.from(word);
+          return (
+            <span key={`${wIdx}-${word}`} className="inline-block whitespace-nowrap">
+              {chars.map((char, cIdx) => {
+                const idx = runningOrder++;
+                const seed =
+                  slideSeed * 1009 + wIdx * 131 + cIdx * 31 + char.charCodeAt(0);
+                return (
+                  <motion.span
+                    key={`${wIdx}-${cIdx}-${char}`}
+                    variants={scatterCharVariants}
+                    custom={{ seed, order: idx, baseDelay }}
+                    className="inline-block will-change-transform"
+                  >
+                    {char}
+                  </motion.span>
+                );
+              })}
+            </span>
+          );
+        })}
+      </span>
+    </span>
+  );
+};
+
+
 

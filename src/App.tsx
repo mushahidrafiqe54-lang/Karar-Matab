@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { flushSync } from 'react-dom';
 import { motion, AnimatePresence, MotionConfig } from 'motion/react';
 import {
   Search,
@@ -23,7 +24,6 @@ import {
   User,
   Shield,
   Menu,
-  Clock,
   SlidersHorizontal,
   Award,
   Instagram,
@@ -77,9 +77,14 @@ import {
   StaggerGrid,
   StaggerItem,
   FloatingBotanicalBackdrop,
-  AnimatedDigit,
   GlowingOrbitalRing,
+  KineticScatterLine,
 } from './components/MotionPrimitives';
+import { FlashSaleTimer } from './components/FlashSaleTimer';
+import { AddToBagMorphButton, GlobalFlyToBagOverlay } from './components/AddToBagFly';
+import { WebsiteQrShare } from './components/WebsiteQrShare';
+import { FooterSkywriting } from './components/FooterSkywriting';
+import { SignInModal } from './components/SignInModal';
 import { supabase, supabaseFetchStorefront } from './lib/supabase';
 
 const DEFAULT_PRODUCTS: StoreProduct[] = ALL_PRODUCTS.map((p, idx) => ({
@@ -144,6 +149,7 @@ const DEFAULT_SECTIONS: HomepageSectionConfig[] = [
 
 const DEFAULT_COUPONS: CouponRecord[] = [
   { code: 'HIKMAT10', type: 'percent', value: 10, active: true },
+  { code: 'KARAR20', type: 'percent', value: 20, active: true },
   { code: 'KARAR200', type: 'flat', value: 200, active: true },
   { code: 'FREESHIP', type: 'freeship', value: 200, active: true },
 ];
@@ -235,8 +241,10 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const searchContainerRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const headerCartBtnRef = useRef<HTMLButtonElement | null>(null);
   const [voiceListening, setVoiceListening] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
+  const [cartInitialView, setCartInitialView] = useState<'bag' | 'checkout'>('bag');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Full-stack storefront state
@@ -261,6 +269,12 @@ export default function App() {
     if (typeof window === 'undefined') return 'light';
     return window.localStorage.getItem('km_theme') === 'dark' ? 'dark' : 'light';
   });
+  const [themeWipeFallback, setThemeWipeFallback] = useState<{
+    x: number;
+    y: number;
+    endRadius: number;
+    toTheme: ThemeMode;
+  } | null>(null);
 
   const [cart, setCart] = useState<CartEntry[]>([]);
   const [appliedPromo, setAppliedPromo] = useState<string | null>(null);
@@ -280,6 +294,9 @@ export default function App() {
   const [newsletterSaved, setNewsletterSaved] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [pageLoading, setPageLoading] = useState(true);
+  const [signInOpen, setSignInOpen] = useState(false);
+  const qrSectionRef = useRef<HTMLDivElement | null>(null);
+  const [qrForceOpenKey, setQrForceOpenKey] = useState(0);
   const [orders, setOrders] = useState<OrderRecord[]>([
     {
       trackingId: 'KM-10428',
@@ -293,9 +310,8 @@ export default function App() {
     },
   ]);
 
-  // Curated Homepage Collection Tabs & Flash Sale Countdown
+  // Curated Homepage Collection Tabs
   const [curatedTab, setCuratedTab] = useState<'featured' | 'new' | 'trending' | 'offers'>('featured');
-  const [countdown, setCountdown] = useState({ days: 1, hours: 11, minutes: 59, seconds: 59 });
 
   // AI Recommendations State
   const [aiGoal, setAiGoal] = useState('Daily immunity, digestion & vitality');
@@ -398,20 +414,70 @@ export default function App() {
     }
   }, [theme]);
 
-  useEffect(() => {
-    const updateTimer = () => {
-      const target = new Date(settings.flashSaleEndsAt).getTime();
-      const diff = Math.max(0, target - Date.now());
-      const days = Math.floor(diff / (1000 * 60 * 60 * 24));
-      const hours = Math.floor((diff / (1000 * 60 * 60)) % 24);
-      const minutes = Math.floor((diff / (1000 * 60)) % 60);
-      const seconds = Math.floor((diff / 1000) % 60);
-      setCountdown({ days, hours, minutes, seconds });
-    };
-    updateTimer();
-    const id = window.setInterval(updateTimer, 1000);
-    return () => window.clearInterval(id);
-  }, [settings.flashSaleEndsAt]);
+  const handleThemeToggle = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      const nextTheme: ThemeMode = theme === 'light' ? 'dark' : 'light';
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      if (prefersReduced) {
+        setTheme(nextTheme);
+        return;
+      }
+
+      const rect = e.currentTarget.getBoundingClientRect();
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      const endRadius = Math.hypot(
+        Math.max(x, window.innerWidth - x),
+        Math.max(y, window.innerHeight - y)
+      );
+
+      const doc = document as Document & {
+        startViewTransition?: (cb: () => void) => {
+          ready: Promise<void>;
+          finished: Promise<void>;
+        };
+      };
+
+      if (typeof doc.startViewTransition === 'function') {
+        const transition = doc.startViewTransition(() => {
+          document.documentElement.classList.toggle('dark', nextTheme === 'dark');
+          flushSync(() => {
+            setTheme(nextTheme);
+          });
+        });
+
+        transition.ready
+          .then(() => {
+            document.documentElement.animate(
+              {
+                clipPath: [
+                  `circle(0px at ${x}px ${y}px)`,
+                  `circle(${endRadius}px at ${x}px ${y}px)`,
+                ],
+              },
+              {
+                duration: 720,
+                easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+                pseudoElement: '::view-transition-new(root)',
+              }
+            );
+          })
+          .catch(() => {
+            setTheme(nextTheme);
+          });
+        return;
+      }
+
+      // Fallback circular reveal for browsers without View Transitions API
+      setThemeWipeFallback({ x, y, endRadius, toTheme: nextTheme });
+      window.setTimeout(() => setTheme(nextTheme), 300);
+      window.setTimeout(() => setThemeWipeFallback(null), 700);
+    },
+    [theme]
+  );
 
   useEffect(() => {
     const timer = window.setTimeout(() => setPageLoading(false), 5000);
@@ -864,22 +930,121 @@ export default function App() {
       <ScrollProgressBar />
       <PageLoaderOverlay visible={pageLoading} onSkip={() => setPageLoading(false)} />
 
-      {/* 1. Top Announcement Bar */}
+      {/* Fallback Circular Theme Wipe Overlay (browsers without View Transitions API) */}
+      <AnimatePresence>
+        {themeWipeFallback && (
+          <motion.div
+            key="theme-wipe-fallback"
+            aria-hidden="true"
+            initial={{
+              clipPath: `circle(0px at ${themeWipeFallback.x}px ${themeWipeFallback.y}px)`,
+              opacity: 0.96,
+            }}
+            animate={{
+              clipPath: `circle(${themeWipeFallback.endRadius}px at ${themeWipeFallback.x}px ${themeWipeFallback.y}px)`,
+              opacity: [0.96, 0.96, 0],
+            }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.68, times: [0, 0.55, 1], ease: EASE_OUT_EXPO }}
+            className={`pointer-events-none fixed inset-0 z-[95] ${
+              themeWipeFallback.toTheme === 'dark' ? 'bg-[#06140A]' : 'bg-white'
+            }`}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* 1. Top Announcement Bar with Live Driving Truck Track */}
       <motion.div
         initial={{ opacity: 0, y: -12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.4, ease: EASE_OUT_EXPO }}
-        className="bg-[#023F12] text-white py-1.5 px-4 text-center text-xs sm:text-[13px] font-bold tracking-[0.01em]"
+        onClick={() => openTrackModal()}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            openTrackModal();
+          }
+        }}
+        title="Click to track your order delivery"
+        className="bg-[#023F12] text-white py-1.5 px-3 sm:px-4 text-center text-xs sm:text-[13px] font-bold tracking-[0.01em] cursor-pointer hover:bg-[#034a16] transition-colors"
       >
-        <div className="mx-auto flex max-w-[1100px] items-center justify-center gap-2">
-          <motion.span
-            animate={{ x: [0, 3, 0] }}
-            transition={{ duration: 2.8, repeat: Infinity, ease: 'easeInOut' }}
-            className="inline-flex shrink-0"
+        <div className="mx-auto flex max-w-[1100px] items-center justify-center gap-3">
+          {/* Live Driving Truck Mini-Track (Starts Immediately on Website Open) */}
+          <div
+            aria-hidden="true"
+            className="relative flex h-6 w-[92px] sm:w-[126px] shrink-0 items-end pb-1"
           >
-            <Truck className="h-4 w-4 shrink-0 text-white" />
-          </motion.span>
-          <span>{lang === 'ur' ? t.announcementPrefix : settings.announcementText}</span>
+            {/* Track Rail */}
+            <div className="relative h-[2.5px] w-full rounded-full bg-white/25 overflow-hidden">
+              <motion.div
+                initial={{ width: '0%' }}
+                animate={{
+                  width: ['0%', '33.3%', '66.6%', '100%', '100%', '0%'],
+                }}
+                transition={{
+                  duration: 6.4,
+                  times: [0, 0.24, 0.5, 0.78, 0.94, 1],
+                  repeat: Infinity,
+                  ease: 'easeInOut',
+                }}
+                className="h-full rounded-full bg-gradient-to-r from-[#4ADE80] to-[#FACC15]"
+              />
+            </div>
+
+            {/* 4 Milestone Dots */}
+            {[0, 33.33, 66.66, 100].map((pct, idx) => (
+              <motion.span
+                key={pct}
+                style={{ left: `${pct}%` }}
+                animate={{
+                  scale: [1, 1.35, 1],
+                  backgroundColor: [
+                    'rgba(255,255,255,0.45)',
+                    '#4ADE80',
+                    '#FACC15',
+                    'rgba(255,255,255,0.45)',
+                  ],
+                }}
+                transition={{
+                  duration: 6.4,
+                  delay: idx * 1.45,
+                  repeat: Infinity,
+                  ease: 'easeInOut',
+                }}
+                className="absolute bottom-[2.5px] h-1.5 w-1.5 -translate-x-1/2 rounded-full"
+              />
+            ))}
+
+            {/* Driving Truck Gliding Above the Track */}
+            <div className="pointer-events-none absolute inset-x-0 top-0 h-4">
+              <motion.div
+                initial={{ left: '0%', opacity: 0 }}
+                animate={{
+                  left: ['0%', '33.3%', '66.6%', '92%', '92%', '0%'],
+                  opacity: [0, 1, 1, 1, 0, 0],
+                }}
+                transition={{
+                  duration: 6.4,
+                  times: [0, 0.24, 0.5, 0.78, 0.93, 1],
+                  repeat: Infinity,
+                  ease: 'easeInOut',
+                }}
+                className="absolute top-0 -translate-x-1/2"
+              >
+                <motion.span
+                  animate={{ y: [0, -1.2, 0, -0.8, 0] }}
+                  transition={{ duration: 0.45, repeat: Infinity, ease: 'easeInOut' }}
+                  className="inline-flex items-center drop-shadow-[0_1px_4px_rgba(74,222,128,0.45)]"
+                >
+                  <Truck className="h-4 w-4 text-white" />
+                </motion.span>
+              </motion.div>
+            </div>
+          </div>
+
+          <span className="truncate">{lang === 'ur' ? t.announcementPrefix : settings.announcementText}</span>
         </div>
       </motion.div>
 
@@ -920,8 +1085,8 @@ export default function App() {
             </motion.a>
           </div>
 
-          {/* Center Smart Search Bar — Click circular button to expand pill reveal */}
-          <div ref={searchContainerRef} className="relative flex-1 flex justify-end sm:justify-center mx-1">
+          {/* Center Smart Search Bar + Sign In Button Right Beside It */}
+          <div ref={searchContainerRef} className="relative flex-1 flex items-center justify-end sm:justify-center gap-2 mx-1">
             <motion.form
               initial={false}
               animate={{
@@ -968,9 +1133,34 @@ export default function App() {
                 <GlowingOrbitalRing
                   tone="emerald"
                   ringPadding="p-[3px]"
-                  innerClassName="h-9 w-9 bg-white dark:bg-[#0D2112] shadow-xs"
+                  innerClassName="h-9 w-9 bg-white dark:bg-[#0D2112] shadow-xs overflow-hidden"
                 >
-                  <Search className="h-[18px] w-[18px] stroke-[2.2]" />
+                  <AnimatePresence mode="wait" initial={false}>
+                    {searchOpen ? (
+                      <motion.img
+                        key="search-open-logo"
+                        src="/assets/extracted/logo_leaf.png"
+                        alt="Karar Matab Logo"
+                        referrerPolicy="no-referrer"
+                        initial={{ opacity: 0, scale: 0.5, rotate: -24 }}
+                        animate={{ opacity: 1, scale: 1, rotate: 0 }}
+                        exit={{ opacity: 0, scale: 0.5, rotate: 20 }}
+                        transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
+                        className="h-6 w-6 object-contain"
+                      />
+                    ) : (
+                      <motion.span
+                        key="search-closed-icon"
+                        initial={{ opacity: 0, scale: 0.6 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.6 }}
+                        transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
+                        className="inline-flex items-center justify-center"
+                      >
+                        <Search className="h-[18px] w-[18px] stroke-[2.2]" />
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
                 </GlowingOrbitalRing>
               </motion.button>
 
@@ -992,6 +1182,16 @@ export default function App() {
                       aria-label="Search herbal products"
                       className="w-full min-w-0 bg-transparent text-xs sm:text-sm text-gray-800 dark:text-white placeholder-gray-500 dark:placeholder-emerald-200/50 focus:outline-none"
                     />
+                    {searchQuery.trim() && (
+                      <button
+                        type="submit"
+                        title="Search"
+                        aria-label="Submit search"
+                        className="mr-1 rounded-full p-1 text-[#023F12] dark:text-[#86EFAC] hover:bg-[#EFF9EE] dark:hover:bg-emerald-900 shrink-0 transition-colors"
+                      >
+                        <Search className="h-3.5 w-3.5 stroke-[2.4]" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={startVoiceSearchHeader}
@@ -1116,6 +1316,32 @@ export default function App() {
                 </motion.div>
               )}
             </AnimatePresence>
+
+            {/* Sign In Pill Button Right Next to Search Bar */}
+            <motion.button
+              type="button"
+              whileHover={{ scale: 1.04, y: -1 }}
+              whileTap={{ scale: 0.96 }}
+              onClick={() => setSignInOpen(true)}
+              aria-label={session ? 'Open signed in account' : 'Sign in'}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition-colors shrink-0 cursor-pointer ${
+                session
+                  ? 'border border-[#0AA725]/40 bg-[#EFF9EE] text-[#023F12] dark:border-emerald-700 dark:bg-emerald-950 dark:text-[#86EFAC]'
+                  : 'border border-gray-200 dark:border-emerald-800 bg-white dark:bg-[#0D2112] text-[#142314] dark:text-white hover:border-[#0AA725] shadow-xs'
+              }`}
+            >
+              {session ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-[#0AA725] stroke-[3]" />
+                  <span className="max-w-[78px] truncate">{session.name.split(' ')[0]}</span>
+                </>
+              ) : (
+                <>
+                  <User className="h-3.5 w-3.5 text-[#0AA725]" />
+                  <span>Sign in</span>
+                </>
+              )}
+            </motion.button>
           </div>
 
           {/* Right Controls: Language, Theme, Account, Admin, Cart & Track Button */}
@@ -1136,17 +1362,42 @@ export default function App() {
               type="button"
               whileHover={{ scale: 1.06, rotate: 12 }}
               whileTap={{ scale: 0.92 }}
-              onClick={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
+              onClick={handleThemeToggle}
               title="Toggle Light / Dark Mode"
               aria-label="Toggle Light / Dark Mode"
-              className="rounded-md border border-gray-200 dark:border-emerald-800 p-1.5 text-[#142314] dark:text-[#FACC15] hover:border-[#0AA725] transition-colors"
+              className="relative overflow-hidden rounded-md border border-gray-200 dark:border-emerald-800 p-1.5 text-[#142314] dark:text-[#FACC15] hover:border-[#0AA725] transition-colors cursor-pointer"
             >
-              {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+              <AnimatePresence mode="wait" initial={false}>
+                {theme === 'light' ? (
+                  <motion.span
+                    key="moon-icon"
+                    initial={{ opacity: 0, rotate: -45, scale: 0.6 }}
+                    animate={{ opacity: 1, rotate: 0, scale: 1 }}
+                    exit={{ opacity: 0, rotate: 45, scale: 0.6 }}
+                    transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
+                    className="inline-flex"
+                  >
+                    <Moon className="h-4 w-4" />
+                  </motion.span>
+                ) : (
+                  <motion.span
+                    key="sun-icon"
+                    initial={{ opacity: 0, rotate: 45, scale: 0.6 }}
+                    animate={{ opacity: 1, rotate: 0, scale: 1 }}
+                    exit={{ opacity: 0, rotate: -45, scale: 0.6 }}
+                    transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
+                    className="inline-flex"
+                  >
+                    <Sun className="h-4 w-4" />
+                  </motion.span>
+                )}
+              </AnimatePresence>
             </motion.button>
 
 
 
             <motion.button
+              ref={headerCartBtnRef}
               type="button"
               whileHover={{ scale: 1.07 }}
               whileTap={{ scale: 0.94 }}
@@ -1616,40 +1867,39 @@ export default function App() {
           </motion.button>
 
           {/* Left Copy & Scalloped Discount Badge */}
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={slide.id}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.25 }}
-              className="relative z-20 flex flex-col items-start max-w-[540px]"
-            >
-              <div className="flex items-center gap-4 sm:gap-5">
-                <h1 className="text-[28px] sm:text-[38px] md:text-[42px] font-extrabold leading-[1.06] tracking-tight text-white">
-                  <span className="block overflow-hidden">
-                    <motion.span
-                      initial={{ y: '100%', opacity: 0 }}
-                      animate={{ y: '0%', opacity: 1 }}
-                      transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
-                      className="block"
-                    >
-                      {slide.titleLine1}
-                    </motion.span>
-                  </span>
-                  <span className="block overflow-hidden">
-                    <motion.span
-                      initial={{ y: '100%', opacity: 0 }}
-                      animate={{ y: '0%', opacity: 1 }}
-                      transition={{ duration: 0.48, delay: 0.08, ease: EASE_OUT_EXPO }}
-                      className={`block ${slide.line2Yellow ? 'text-[#FACC15]' : 'text-white'}`}
-                    >
-                      {slide.titleLine2}
-                    </motion.span>
-                  </span>
-                </h1>
+          <div className="relative z-20 flex flex-col items-start max-w-[560px]">
+            <div className="relative flex items-center gap-4 sm:gap-5">
+              <div className="relative min-w-0">
+                <AnimatePresence mode="popLayout">
+                  <motion.h1
+                    key={`${slide.id}-${pageLoading ? 'loading' : 'ready'}`}
+                    initial="hidden"
+                    animate="visible"
+                    exit="exit"
+                    variants={{
+                      hidden: {},
+                      visible: {},
+                      exit: {},
+                    }}
+                    className="text-[28px] sm:text-[38px] md:text-[42px] font-extrabold leading-[1.06] tracking-tight text-white pointer-events-none"
+                  >
+                    <KineticScatterLine
+                      text={slide.titleLine1}
+                      slideSeed={heroIdx + 1}
+                      baseDelay={0}
+                    />
+                    <KineticScatterLine
+                      text={slide.titleLine2}
+                      slideSeed={heroIdx + 11}
+                      baseDelay={0.14}
+                      className={slide.line2Yellow ? 'text-[#FACC15]' : 'text-white'}
+                    />
+                  </motion.h1>
+                </AnimatePresence>
+              </div>
 
-                {/* Scalloped Yellow Sunburst Badge — drops from top to bottom on slide change & continuously spins */}
+              {/* Scalloped Yellow Sunburst Badge — drops from top to bottom on slide change & continuously spins */}
+              <AnimatePresence mode="wait">
                 <motion.button
                   key={`badge-${slide.id}`}
                   type="button"
@@ -1729,43 +1979,38 @@ export default function App() {
                     </div>
                   </motion.div>
                 </motion.button>
-              </div>
+              </AnimatePresence>
+            </div>
 
-              <motion.div
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.42, delay: 0.16, ease: EASE_OUT_EXPO }}
-                className="mt-4 flex flex-wrap items-center gap-3"
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <motion.button
+                type="button"
+                whileHover={{ y: -2, scale: 1.02 }}
+                whileTap={{ scale: 0.97 }}
+                onClick={() =>
+                  document.getElementById('todays-deals')?.scrollIntoView({ behavior: 'smooth' })
+                }
+                className="btn-sheen rounded-md bg-[#FDE524] px-5 py-2 text-xs sm:text-[13px] font-extrabold text-[#10200F] shadow hover:bg-[#f2d614] transition-colors whitespace-nowrap"
               >
-                <motion.button
-                  type="button"
-                  whileHover={{ y: -2, scale: 1.02 }}
-                  whileTap={{ scale: 0.97 }}
-                  onClick={() =>
-                    document.getElementById('todays-deals')?.scrollIntoView({ behavior: 'smooth' })
+                {slide.primaryCta}
+              </motion.button>
+              <motion.button
+                type="button"
+                whileHover={{ y: -2, scale: 1.02 }}
+                whileTap={{ scale: 0.97 }}
+                onClick={() => {
+                  if (slide.secondaryAction === 'consult') {
+                    navigate({ type: 'nav', pageId: 'hakeem-consult' });
+                  } else {
+                    setActiveBasket(CUSTOM_BASKETS[0]);
                   }
-                  className="btn-sheen rounded-md bg-[#FDE524] px-5 py-2 text-xs sm:text-[13px] font-extrabold text-[#10200F] shadow hover:bg-[#f2d614] transition-colors whitespace-nowrap"
-                >
-                  {slide.primaryCta}
-                </motion.button>
-                <motion.button
-                  type="button"
-                  whileHover={{ y: -2, scale: 1.02 }}
-                  whileTap={{ scale: 0.97 }}
-                  onClick={() => {
-                    if (slide.secondaryAction === 'consult') {
-                      navigate({ type: 'nav', pageId: 'hakeem-consult' });
-                    } else {
-                      setActiveBasket(CUSTOM_BASKETS[0]);
-                    }
-                  }}
-                  className="btn-sheen rounded-md border border-[#E7E98A]/70 bg-[#074B18]/80 px-5 py-2 text-xs sm:text-[13px] font-semibold text-white hover:bg-[#095d1e] transition-colors whitespace-nowrap"
-                >
-                  {slide.secondaryCta}
-                </motion.button>
-              </motion.div>
-            </motion.div>
-          </AnimatePresence>
+                }}
+                className="btn-sheen rounded-md border border-[#E7E98A]/70 bg-[#074B18]/80 px-5 py-2 text-xs sm:text-[13px] font-semibold text-white hover:bg-[#095d1e] transition-colors whitespace-nowrap"
+              >
+                {slide.secondaryCta}
+              </motion.button>
+            </div>
+          </div>
 
           {/* Right Product Collage — Full-Height with Soft Blurred Left-Edge Fade & Smooth Reveal */}
           <div className="hidden md:block absolute inset-y-0 right-0 w-[60%] max-w-[660px] pointer-events-none select-none overflow-hidden">
@@ -1893,22 +2138,7 @@ export default function App() {
                   {lang === 'ur' ? t.flashSale : getSectionTitle('flash_sale', 'Flash Sale — Limited Time Herbal Deals')}
                 </h2>
               </div>
-              <div className="flex items-center gap-2 text-xs font-extrabold tabular-nums">
-                <Clock className="h-4 w-4 text-[#FCE014]" />
-                {[
-                  { label: 'D', val: countdown.days },
-                  { label: 'H', val: countdown.hours },
-                  { label: 'M', val: countdown.minutes },
-                  { label: 'S', val: countdown.seconds },
-                ].map((unit) => (
-                  <span
-                    key={unit.label}
-                    className="rounded-md bg-[#01280A] border border-[#FCE014]/35 px-2.5 py-1 text-[#FCE014] shadow-2xs"
-                  >
-                    <AnimatedDigit value={unit.val} label={unit.label} />
-                  </span>
-                ))}
-              </div>
+              <FlashSaleTimer flashSaleEndsAt={settings.flashSaleEndsAt} />
             </div>
 
             <StaggerGrid className="grid grid-cols-2 gap-3 sm:grid-cols-4" stagger={0.055}>
@@ -2185,14 +2415,13 @@ export default function App() {
                       </div>
                     </div>
                     <div className="mt-2.5 flex gap-1.5">
-                      <motion.button
-                        type="button"
-                        whileTap={{ scale: 0.96 }}
-                        onClick={() => addToCart(prod, false)}
-                        className="btn-sheen flex-1 rounded-md bg-[#033F12] py-1.5 text-[11px] font-bold text-white hover:bg-[#055819] transition-colors"
-                      >
-                        {t.addToCart}
-                      </motion.button>
+                      <AddToBagMorphButton
+                        label={t.addToCart}
+                        productImage={prod.image}
+                        productTitle={prod.title}
+                        onAdd={() => addToCart(prod, false)}
+                        className="btn-sheen flex-1 rounded-md bg-[#033F12] py-1.5 text-[11px] font-bold text-white hover:bg-[#055819] transition-colors cursor-pointer"
+                      />
                       <motion.button
                         type="button"
                         whileTap={{ scale: 0.96 }}
@@ -2514,14 +2743,24 @@ export default function App() {
                       </div>
                     </div>
 
-                    <motion.button
-                      type="button"
-                      whileTap={{ scale: 0.96 }}
-                      onClick={() => addToCart(prod, prod.ctaLabel === 'Buy Now')}
-                      className="btn-sheen mt-2.5 w-full rounded bg-[#033F12] py-1.5 text-[11px] font-bold text-white hover:bg-[#055819] transition-colors"
-                    >
-                      {prod.ctaLabel === 'Buy Now' ? t.buyNow : t.addToCart}
-                    </motion.button>
+                    {prod.ctaLabel === 'Buy Now' ? (
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.96 }}
+                        onClick={() => addToCart(prod, true)}
+                        className="btn-sheen mt-2.5 w-full rounded bg-[#033F12] py-1.5 text-[11px] font-bold text-white hover:bg-[#055819] transition-colors"
+                      >
+                        {t.buyNow}
+                      </motion.button>
+                    ) : (
+                      <AddToBagMorphButton
+                        label={t.addToCart}
+                        productImage={prod.image}
+                        productTitle={prod.title}
+                        onAdd={() => addToCart(prod, false)}
+                        className="btn-sheen mt-2.5 w-full rounded bg-[#033F12] py-1.5 text-[11px] font-bold text-white hover:bg-[#055819] transition-colors cursor-pointer"
+                      />
+                    )}
                   </motion.div>
                 </StaggerItem>
               ))}
@@ -2631,14 +2870,13 @@ export default function App() {
                         {formatCurrency(item.price, settings.currency)}
                       </p>
                     </button>
-                    <motion.button
-                      type="button"
-                      whileTap={{ scale: 0.96 }}
-                      onClick={() => addToCart(item, false)}
-                      className="btn-sheen mt-2.5 w-full rounded-md bg-[#023F12] py-1.5 text-[11px] font-bold text-white hover:bg-[#055819] transition-colors"
-                    >
-                      {t.addToCart}
-                    </motion.button>
+                    <AddToBagMorphButton
+                      label={t.addToCart}
+                      productImage={item.image}
+                      productTitle={item.title}
+                      onAdd={() => addToCart(item, false)}
+                      className="btn-sheen mt-2.5 w-full rounded-md bg-[#023F12] py-1.5 text-[11px] font-bold text-white hover:bg-[#055819] transition-colors cursor-pointer"
+                    />
                   </motion.div>
                 </StaggerItem>
               ))}
@@ -2836,252 +3074,335 @@ export default function App() {
       )}
       </AnimatePresence>
 
-      {/* 11. Footer */}
-      <footer className="relative mt-auto overflow-hidden bg-[#023F13] text-white py-8 px-4">
-        <FloatingBotanicalBackdrop variant="footer" />
-        <SectionReveal className="relative z-10 mx-auto grid max-w-[1040px] grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-12">
-          {/* Brand Column */}
-          <div className="lg:col-span-3">
-            <div className="flex items-start gap-2.5">
+      {/* 10c. Website QR Share Widget */}
+      <section
+        ref={qrSectionRef}
+        className="border-t border-emerald-900/10 dark:border-emerald-900/50 bg-[#F8FAF7] dark:bg-[#081A0D] py-10 px-4"
+      >
+        <div className="mx-auto max-w-[1040px] flex flex-col items-center text-center">
+          <h2 className="text-base sm:text-lg font-extrabold text-[#142314] dark:text-white mb-1">
+            {lang === 'ur' ? 'فون پر ویب سائٹ کھولیں' : 'Open Karar Matab on Any Phone'}
+          </h2>
+          <p className="text-xs text-gray-600 dark:text-emerald-200/75 mb-5 max-w-md">
+            {lang === 'ur'
+              ? 'کیو آر کوڈ اسکین کریں یا لنک شیئر کریں تاکہ کوئی بھی براہِ راست ہماری ویب سائٹ کھول سکے'
+              : 'Share or scan this QR code so anyone can open our official website instantly'}
+          </p>
+          <WebsiteQrShare forceOpenKey={qrForceOpenKey} />
+        </div>
+      </section>
+
+      {/* 11. Footer (Floating Rounded Card + Animated Skywriting, Karar Matab Colors) */}
+      <footer className="relative mt-auto bg-[#F8FAF7] dark:bg-[#06140A] px-3 sm:px-6 pb-6 pt-3">
+        <div className="relative mx-auto max-w-[1140px] overflow-hidden rounded-[26px] sm:rounded-[30px] bg-gradient-to-br from-[#034C17] via-[#023F13] to-[#01280B] text-white shadow-[0_24px_60px_rgba(2,63,19,0.26)] border border-[#0AA725]/25 px-5 sm:px-9 pt-5 pb-6">
+          <FloatingBotanicalBackdrop variant="footer" />
+
+          {/* Top Animated KARAR MATAB Skywriting Banner */}
+          <div className="relative z-10">
+            <FooterSkywriting />
+          </div>
+
+          <SectionReveal className="relative z-10 grid grid-cols-1 gap-8 lg:grid-cols-12 items-start">
+            {/* Left Newsletter Drop Block (Matches Video's Left Card Section) */}
+            <div className="lg:col-span-5">
+              <h3 className="text-lg sm:text-[21px] font-extrabold tracking-tight text-white">
+                The Weekly Hikmat Drop
+              </h3>
+              <p className="mt-1.5 text-xs sm:text-[13px] leading-relaxed text-white/80 max-w-sm">
+                Fresh Unani formulations, seasonal herbal blends, and wellness offers straight to your inbox.
+              </p>
+
+              <form
+                onSubmit={handleNewsletter}
+                className="mt-4 flex items-center rounded-full bg-white/12 border border-white/25 p-1.5 backdrop-blur-xs focus-within:border-[#FCE014]/80 transition-colors max-w-md"
+              >
+                <input
+                  type="email"
+                  required
+                  value={newsletterEmail}
+                  onChange={(e) => setNewsletterEmail(e.target.value)}
+                  placeholder={newsletterSaved ? 'Subscribed to Karar Matab!' : 'you@example.com'}
+                  aria-label="Newsletter email"
+                  className="min-w-0 flex-1 bg-transparent px-4 py-1.5 text-xs sm:text-sm text-white placeholder-white/60 focus:outline-none"
+                />
+                <motion.button
+                  type="submit"
+                  whileTap={{ scale: 0.95 }}
+                  aria-label="Subscribe"
+                  className="shrink-0 rounded-full bg-white px-5 py-2 text-xs font-extrabold text-[#023F13] shadow-sm hover:bg-[#FADB65] hover:text-[#142314] transition-colors cursor-pointer"
+                >
+                  {newsletterSaved ? 'Subscribed ✓' : 'Subscribe'}
+                </motion.button>
+              </form>
+
+              <p className="mt-2 text-[11px] text-white/65">
+                Pure botanical updates only. Leave with one click.
+              </p>
+
+              {/* Payment Method Cards */}
+              <div className="mt-4 flex items-center gap-2">
+                <div className="flex h-8 w-[60px] cursor-pointer items-center justify-center rounded-md bg-white shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:ring-2 hover:ring-[#FCE014]/85">
+                  <span className="text-[13px] font-black italic tracking-tight text-[#1A1F71]">
+                    VISA
+                  </span>
+                </div>
+                <div className="flex h-8 w-[60px] cursor-pointer items-center justify-center rounded-md bg-white shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:ring-2 hover:ring-[#FCE014]/85">
+                  <div className="flex items-center">
+                    <span className="h-4.5 w-4.5 rounded-full bg-[#EB001B]" />
+                    <span className="-ml-1.5 h-4.5 w-4.5 rounded-full bg-[#F79E1B]/90" />
+                  </div>
+                </div>
+                <div className="flex h-8 w-[60px] cursor-pointer flex-col items-center justify-center rounded-md bg-white shadow-xs leading-none transition-all duration-200 hover:-translate-y-0.5 hover:ring-2 hover:ring-[#FCE014]/85">
+                  <span className="text-[8px] font-black tracking-tight text-[#142314]">
+                    DISCOVER
+                  </span>
+                  <span className="mt-0.5 text-[7px] font-bold tracking-tight text-[#142314]">
+                    DISCOVER
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Right 3 Clean Columns */}
+            <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-3 gap-6 sm:gap-8 lg:pl-6">
+              {/* Quick Links */}
+              <div>
+                <h4 className="text-[13px] font-extrabold text-white mb-3">Quick Links</h4>
+                <ul className="space-y-2 text-[12.5px] text-white/85">
+                  <li>
+                    <a
+                      href="#/"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate({ type: 'home' });
+                      }}
+                      className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
+                    >
+                      Home
+                    </a>
+                  </li>
+                  <li>
+                    <a
+                      href="#/info/about"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate({ type: 'info', pageId: 'about' });
+                      }}
+                      className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
+                    >
+                      About Us
+                    </a>
+                  </li>
+                  <li>
+                    <a
+                      href="#/herbal-remedies"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate({ type: 'nav', pageId: 'herbal-remedies' });
+                      }}
+                      className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
+                    >
+                      Our Products
+                    </a>
+                  </li>
+                  <li>
+                    <a
+                      href="#/info/contact"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate({ type: 'info', pageId: 'contact' });
+                      }}
+                      className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
+                    >
+                      Contact Us
+                    </a>
+                  </li>
+                  <li>
+                    <a
+                      href="#/account"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate({ type: 'account' });
+                      }}
+                      className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
+                    >
+                      Customer Account
+                    </a>
+                  </li>
+                  <li>
+                    <a
+                      href="#/admin"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate({ type: 'admin' });
+                      }}
+                      className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
+                    >
+                      Admin Portal
+                    </a>
+                  </li>
+                </ul>
+              </div>
+
+              {/* Health Categories */}
+              <div>
+                <h4 className="text-[13px] font-extrabold text-white mb-3">Health Categories</h4>
+                <ul className="space-y-2 text-[12.5px] text-white/85">
+                  <li>
+                    <a
+                      href="#/category/cat-immunity"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate({ type: 'category', categoryId: 'cat-immunity' });
+                      }}
+                      className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
+                    >
+                      Immunity
+                    </a>
+                  </li>
+                  <li>
+                    <a
+                      href="#/category/cat-joint"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate({ type: 'category', categoryId: 'cat-joint' });
+                      }}
+                      className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
+                    >
+                      Joint Care
+                    </a>
+                  </li>
+                  <li>
+                    <a
+                      href="#/category/cat-mens"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate({ type: 'category', categoryId: 'cat-mens' });
+                      }}
+                      className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
+                    >
+                      Men&apos;s Health
+                    </a>
+                  </li>
+                  <li>
+                    <a
+                      href="#/info/women"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate({ type: 'info', pageId: 'women' });
+                      }}
+                      className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
+                    >
+                      Women Care
+                    </a>
+                  </li>
+                </ul>
+              </div>
+
+              {/* Customer Support */}
+              <div>
+                <h4 className="text-[13px] font-extrabold text-white mb-3">Customer Support</h4>
+                <ul className="space-y-2 text-[12.5px] text-white/85">
+                  <li>
+                    <a
+                      href="#/info/faqs"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate({ type: 'info', pageId: 'faqs' });
+                      }}
+                      className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
+                    >
+                      FAQs
+                    </a>
+                  </li>
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => openTrackModal()}
+                      className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014] cursor-pointer"
+                    >
+                      Track Order
+                    </button>
+                  </li>
+                  <li>
+                    <a
+                      href="#/info/returns"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate({ type: 'info', pageId: 'returns' });
+                      }}
+                      className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
+                    >
+                      Return Policy
+                    </a>
+                  </li>
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQrForceOpenKey((k) => k + 1);
+                        qrSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                      }}
+                      className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014] cursor-pointer"
+                    >
+                      Share Website QR
+                    </button>
+                  </li>
+                </ul>
+              </div>
+            </div>
+          </SectionReveal>
+
+          {/* Bottom Divider & Legal Bar */}
+          <div className="relative z-10 mt-7 pt-4 border-t border-white/15 flex flex-wrap items-center justify-between gap-3 text-[11.5px] text-white/75">
+            <div className="flex flex-wrap items-center gap-2.5">
               <motion.img
                 whileHover={{ rotate: -6, scale: 1.08 }}
                 transition={{ type: 'spring', stiffness: 320, damping: 18 }}
                 src="/assets/extracted/footer_leaf.png"
                 alt="Karar Matab Leaf Emblem"
                 referrerPolicy="no-referrer"
-                className="h-14 w-14 object-contain"
+                className="h-6 w-6 object-contain"
               />
-              <div className="leading-[1.08] pt-1">
-                <span className="block text-[22px] font-extrabold">Karar</span>
-                <span className="block text-[22px] font-extrabold">Matab</span>
-              </div>
+              <span className="font-extrabold text-white">Karar Matab</span>
+              <span className="text-white/50">·</span>
+              <span>© 2026 Karar Matab · Matab open Monday to Saturday, 9:00 to 20:00</span>
             </div>
-          </div>
 
-          {/* Quick Links */}
-          <div className="lg:col-span-2">
-            <h4 className="text-[13px] font-extrabold text-white mb-2.5">Quick Links</h4>
-            <ul className="space-y-1.5 text-[12px] text-white/90">
-              <li>
-                <a
-                  href="#/"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate({ type: 'home' });
-                  }}
-                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
-                >
-                  Home
-                </a>
-              </li>
-              <li>
-                <a
-                  href="#/info/about"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate({ type: 'info', pageId: 'about' });
-                  }}
-                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
-                >
-                  About Us
-                </a>
-              </li>
-              <li>
-                <a
-                  href="#/herbal-remedies"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate({ type: 'nav', pageId: 'herbal-remedies' });
-                  }}
-                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
-                >
-                  Our Products
-                </a>
-              </li>
-              <li>
-                <a
-                  href="#/info/contact"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate({ type: 'info', pageId: 'contact' });
-                  }}
-                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
-                >
-                  Contact Us
-                </a>
-              </li>
-              <li>
-                <a
-                  href="#/account"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate({ type: 'account' });
-                  }}
-                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
-                >
-                  Customer Account
-                </a>
-              </li>
-              <li>
-                <a
-                  href="#/admin"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate({ type: 'admin' });
-                  }}
-                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
-                >
-                  Admin Portal
-                </a>
-              </li>
-            </ul>
-          </div>
-
-          {/* Health Categories */}
-          <div className="lg:col-span-2">
-            <h4 className="text-[13px] font-extrabold text-white mb-2.5">Health Categories</h4>
-            <ul className="space-y-1.5 text-[12px] text-white/90">
-              <li>
-                <a
-                  href="#/category/cat-immunity"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate({ type: 'category', categoryId: 'cat-immunity' });
-                  }}
-                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
-                >
-                  Immunity
-                </a>
-              </li>
-              <li>
-                <a
-                  href="#/category/cat-joint"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate({ type: 'category', categoryId: 'cat-joint' });
-                  }}
-                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
-                >
-                  Joint Care
-                </a>
-              </li>
-              <li>
-                <a
-                  href="#/category/cat-mens"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate({ type: 'category', categoryId: 'cat-mens' });
-                  }}
-                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
-                >
-                  Men&apos;s Health
-                </a>
-              </li>
-              <li>
-                <a
-                  href="#/info/women"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate({ type: 'info', pageId: 'women' });
-                  }}
-                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
-                >
-                  Women Care
-                </a>
-              </li>
-            </ul>
-          </div>
-
-          {/* Customer Support */}
-          <div className="lg:col-span-2">
-            <h4 className="text-[13px] font-extrabold text-white mb-2.5">Customer Support</h4>
-            <ul className="space-y-1.5 text-[12px] text-white/90">
-              <li>
-                <a
-                  href="#/info/faqs"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate({ type: 'info', pageId: 'faqs' });
-                  }}
-                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
-                >
-                  FAQs
-                </a>
-              </li>
-              <li>
-                <button
-                  type="button"
-                  onClick={() => openTrackModal()}
-                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
-                >
-                  Track Order
-                </button>
-              </li>
-              <li>
-                <a
-                  href="#/info/returns"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate({ type: 'info', pageId: 'returns' });
-                  }}
-                  className="inline-block transition-all duration-200 hover:translate-x-1 hover:text-[#FCE014]"
-                >
-                  Return Policy
-                </a>
-              </li>
-            </ul>
-          </div>
-
-          {/* Newsletter & Payment Methods */}
-          <div className="lg:col-span-3">
-            <h4 className="text-[13px] font-extrabold text-white mb-2.5">Newsletter</h4>
-            <form onSubmit={handleNewsletter} className="flex overflow-hidden rounded-md bg-white">
-              <input
-                type="email"
-                required
-                value={newsletterEmail}
-                onChange={(e) => setNewsletterEmail(e.target.value)}
-                placeholder={newsletterSaved ? 'Subscribed!' : 'Enter your email...'}
-                aria-label="Newsletter email"
-                className="w-full px-3 py-2 text-xs text-gray-800 placeholder-gray-500 focus:outline-none"
-              />
-              <motion.button
-                type="submit"
-                whileTap={{ scale: 0.94 }}
-                aria-label="Subscribe"
-                className="btn-sheen flex items-center justify-center bg-[#FADB65] px-3.5 text-base font-extrabold text-[#142314] hover:bg-[#f2cc40] transition-colors"
+            <div className="flex items-center gap-4 font-medium">
+              <a
+                href="#/info/about"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigate({ type: 'info', pageId: 'about' });
+                }}
+                className="hover:text-[#FCE014] transition-colors"
               >
-                &gt;
-              </motion.button>
-            </form>
-
-            {/* Payment Method Cards */}
-            <div className="mt-4 flex items-center gap-2.5">
-              {/* VISA */}
-              <div className="flex h-9 w-[66px] cursor-pointer items-center justify-center rounded-md bg-white shadow-xs transition-all duration-200 hover:-translate-y-1 hover:scale-105 hover:shadow-lg hover:ring-2 hover:ring-[#FCE014]/85">
-                <span className="text-[15px] font-black italic tracking-tight text-[#1A1F71]">
-                  VISA
-                </span>
-              </div>
-              {/* Mastercard */}
-              <div className="flex h-9 w-[66px] cursor-pointer items-center justify-center rounded-md bg-white shadow-xs transition-all duration-200 hover:-translate-y-1 hover:scale-105 hover:shadow-lg hover:ring-2 hover:ring-[#FCE014]/85">
-                <div className="flex items-center">
-                  <span className="h-5 w-5 rounded-full bg-[#EB001B]" />
-                  <span className="-ml-2 h-5 w-5 rounded-full bg-[#F79E1B]/90" />
-                </div>
-              </div>
-              {/* DISCOVER */}
-              <div className="flex h-9 w-[66px] cursor-pointer flex-col items-center justify-center rounded-md bg-white shadow-xs leading-none transition-all duration-200 hover:-translate-y-1 hover:scale-105 hover:shadow-lg hover:ring-2 hover:ring-[#FCE014]/85">
-                <span className="text-[8.5px] font-black tracking-tight text-[#142314]">
-                  DISCOVER
-                </span>
-                <span className="mt-0.5 text-[7.5px] font-bold tracking-tight text-[#142314]">
-                  DISCOVER
-                </span>
-              </div>
+                About
+              </a>
+              <a
+                href="#/info/faqs"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigate({ type: 'info', pageId: 'faqs' });
+                }}
+                className="hover:text-[#FCE014] transition-colors"
+              >
+                FAQs
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  setQrForceOpenKey((k) => k + 1);
+                  qrSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }}
+                className="hover:text-[#FCE014] transition-colors cursor-pointer"
+              >
+                Website QR
+              </button>
             </div>
           </div>
-        </SectionReveal>
+        </div>
       </footer>
 
       {/* Toast Notification */}
@@ -3103,7 +3424,11 @@ export default function App() {
       {/* Interactive Drawers & Modals */}
       <CartDrawer
         isOpen={cartOpen}
-        onClose={() => setCartOpen(false)}
+        initialView={cartInitialView}
+        onClose={() => {
+          setCartOpen(false);
+          setCartInitialView('bag');
+        }}
         items={cart}
         savedItems={savedProducts}
         orders={orders}
@@ -3111,6 +3436,8 @@ export default function App() {
         settings={settings}
         coupons={coupons}
         sessionToken={session?.token}
+        session={session}
+        savedAddresses={savedAddresses}
         onApplyPromo={setAppliedPromo}
         onUpdateQty={updateCartQty}
         onRemove={removeFromCart}
@@ -3132,7 +3459,7 @@ export default function App() {
           );
           setSavedProducts((prev) => prev.filter((p) => p.id !== prod.id));
         }}
-        onOpenTrackOrder={() => openTrackModal()}
+        onOpenTrackOrder={(id) => openTrackModal(id)}
         onProceedToCheckout={() => {
           setCartOpen(false);
           navigate({ type: 'checkout' });
@@ -3143,6 +3470,37 @@ export default function App() {
         onClose={() => setTrackOpen(false)}
         orders={orders}
         initialTrackingId={trackTargetId}
+        isAdmin={session?.role === 'admin'}
+        adminToken={session?.role === 'admin' ? session.token : undefined}
+        onOrderStatusUpdated={(trackingId, statusStep) =>
+          setOrders((prev) =>
+            prev.map((o) =>
+              o.trackingId.toUpperCase() === trackingId.toUpperCase()
+                ? { ...o, statusStep }
+                : o
+            )
+          )
+        }
+      />
+      <SignInModal
+        isOpen={signInOpen}
+        session={session}
+        onClose={() => setSignInOpen(false)}
+        onLoginSuccess={(user) => {
+          setSession(user);
+          showToast(`Signed in as ${user.name}`);
+        }}
+        onLogout={() => {
+          if (session?.token) {
+            fetch('/api/auth/logout', {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${session.token}` },
+            }).catch(() => {});
+          }
+          setSession(null);
+          showToast('Signed out');
+        }}
+        onOpenDashboard={() => navigate({ type: session?.role === 'admin' ? 'admin' : 'account' })}
       />
       <BasketBuilderModal
         basket={activeBasket}
@@ -3158,16 +3516,25 @@ export default function App() {
         reviews={reviews}
         settings={settings}
         savedIds={savedProducts.map((p) => p.id)}
+        cartCount={cartCount}
+        onOpenCart={() => {
+          setCartInitialView('bag');
+          setCartOpen(true);
+        }}
         onClose={() => setQuickViewProduct(null)}
         onSelectProduct={(prod) => openQuickView(prod)}
         onToggleSave={(prod) => toggleSaveProduct(prod)}
         onAddToCart={addToCart}
-        onBuyNow={() => navigate({ type: 'checkout' })}
+        onBuyNow={() => {
+          setCartInitialView('checkout');
+          setCartOpen(true);
+        }}
         onReviewAdded={(rev) => {
           setReviews((prev) => [rev, ...prev]);
           fetchStorefront();
         }}
       />
+      <GlobalFlyToBagOverlay targetRef={headerCartBtnRef} />
     </div>
     </MotionConfig>
   );

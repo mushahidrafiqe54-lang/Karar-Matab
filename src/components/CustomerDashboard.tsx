@@ -18,6 +18,7 @@ import {
 } from '../types/store';
 import { OrderRecord } from './CartDrawer';
 import { formatCurrency } from '../i18n/translations';
+import { PullChainLamp } from './PullChainLamp';
 
 interface CustomerDashboardProps {
   session: UserSession | null;
@@ -55,6 +56,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
+  const [lightsOn, setLightsOn] = useState(true);
 
   const [tab, setTab] = useState<'orders' | 'addresses' | 'wishlist' | 'recent'>('orders');
   const [orders, setOrders] = useState<OrderRecord[]>([]);
@@ -176,14 +178,24 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
 
       <div className="mx-auto max-w-[1100px] px-4 pt-8">
         {!session ? (
-          <div className="mx-auto max-w-md rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-6 shadow-sm">
-            <div className="flex items-center gap-2 text-[#024414] dark:text-[#FACC15]">
-              <User className="h-6 w-6" />
-              <h1 className="text-xl font-extrabold text-[#142314] dark:text-white">
+          <div
+            className={`mx-auto max-w-md overflow-hidden rounded-[28px] border px-6 pb-6 pt-0 shadow-lg transition-colors duration-400 ${
+              lightsOn
+                ? 'border-[#E6E0D0] bg-[#FAF8F2] text-[#142314]'
+                : 'border-white/10 bg-[#121416] text-white'
+            }`}
+          >
+            <PullChainLamp
+              lightsOn={lightsOn}
+              onToggle={() => setLightsOn((prev) => !prev)}
+            />
+            <div className={`mt-1 flex items-center gap-2 ${lightsOn ? 'text-[#024414]' : 'text-[#4ADE80]'}`}>
+              <User className="h-5 w-5" />
+              <h1 className={`text-xl font-extrabold ${lightsOn ? 'text-[#142314]' : 'text-white'}`}>
                 {authMode === 'login' ? 'Customer Sign In' : 'Create Customer Account'}
               </h1>
             </div>
-            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            <p className={`mt-1 text-xs ${lightsOn ? 'text-gray-500' : 'text-white/60'}`}>
               Manage your orders, saved delivery addresses, wishlist, and faster checkout.
             </p>
 
@@ -268,10 +280,10 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
                 <input
                   type="password"
                   required
-                  minLength={6}
+                  minLength={8}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Minimum 6 characters"
+                  placeholder="Minimum 8 characters"
                   className="mt-1 w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-sm text-[#142314] dark:text-white"
                 />
               </div>

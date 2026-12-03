@@ -270,6 +270,7 @@ const DEFAULT_STATE: DatabaseState = {
   },
   coupons: [
     { code: 'HIKMAT10', type: 'percent', value: 10, active: 1 },
+    { code: 'KARAR20', type: 'percent', value: 20, active: 1 },
     { code: 'KARAR200', type: 'flat', value: 200, active: 1 },
     { code: 'FREESHIP', type: 'freeship', value: 200, active: 1 },
   ],

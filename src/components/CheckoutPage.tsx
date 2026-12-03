@@ -25,6 +25,9 @@ import {
   UserSession,
 } from '../types/store';
 import { formatCurrency } from '../i18n/translations';
+import { ThermalReceiptPrinter } from './ThermalReceiptPrinter';
+import { PaymentMethodModal, PaymentMethodId } from './PaymentMethodModal';
+import { PeelCodeSticker } from './PeelCodeSticker';
 
 interface CheckoutPageProps {
   items: CartEntry[];
@@ -43,11 +46,10 @@ interface CheckoutPageProps {
 
 const DEFAULT_COUPONS: CouponRecord[] = [
   { code: 'HIKMAT10', type: 'percent', value: 10, active: true },
+  { code: 'KARAR20', type: 'percent', value: 20, active: true },
   { code: 'KARAR200', type: 'flat', value: 200, active: true },
   { code: 'FREESHIP', type: 'freeship', value: 200, active: true },
 ];
-
-type PaymentMethodId = 'jazzcash' | 'easypaisa' | 'ibft' | 'card' | 'cod';
 
 export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   items,
@@ -93,6 +95,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   const [promoError, setPromoError] = useState<string | null>(null);
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [placedOrder, setPlacedOrder] = useState<OrderRecord | null>(null);
+  const [paymentModalOpen, setPaymentModalOpen] = useState(false);
 
   const currency = settings?.currency || 'PKR';
   const freeThreshold = settings?.freeShippingThreshold ?? 2000;
@@ -139,7 +142,8 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
     setCountry(addr.country || 'Pakistan');
   };
 
-  const handlePlaceOrder = async () => {
+  const handlePlaceOrder = async (methodOverride?: PaymentMethodId) => {
+    const activeMethod = methodOverride || paymentMethod;
     setSubmittingOrder(true);
     const shippingFull = `${address1.trim()}${address2 ? `, ${address2.trim()}` : ''}, ${city.trim() || 'Lahore'}, ${province}`;
     const billingFull = sameBilling
@@ -160,7 +164,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
           shippingAddress: shippingFull,
           billingAddress: billingFull,
           shippingMethod,
-          paymentMethod,
+          paymentMethod: activeMethod,
           subtotal,
           shippingFee,
           taxAmount,
@@ -177,22 +181,36 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
       // fallback to local order record
     }
 
-    const newOrder: OrderRecord = createdOrder || {
-      trackingId: `KM-${Math.floor(10000 + Math.random() * 89999)}`,
-      customerName: fullName.trim() || 'Guest Customer',
-      email: email.trim(),
-      phone: phone.trim() || '0300-0000000',
-      address: shippingFull,
-      total,
-      items: [...items],
-      createdAt: new Date().toLocaleDateString('en-PK', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-      }),
-      statusStep: 1,
-    };
+    const newOrder: OrderRecord = createdOrder
+      ? {
+          ...createdOrder,
+          items: createdOrder.items?.length ? createdOrder.items : [...items],
+          paymentMethod: createdOrder.paymentMethod || activeMethod,
+          subtotal: createdOrder.subtotal ?? subtotal,
+          shippingFee: createdOrder.shippingFee ?? shippingFee,
+          discountAmount: createdOrder.discountAmount ?? promoDiscount,
+        }
+      : {
+          trackingId: `KM-${Math.floor(10000 + Math.random() * 89999)}`,
+          customerName: fullName.trim() || 'Guest Customer',
+          email: email.trim(),
+          phone: phone.trim() || paymentPhone.trim() || '0300-0000000',
+          address: shippingFull,
+          total,
+          items: [...items],
+          createdAt: new Date().toLocaleDateString('en-PK', {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+          }),
+          statusStep: 1,
+          paymentMethod: activeMethod,
+          subtotal,
+          shippingFee,
+          discountAmount: promoDiscount,
+        };
 
+    setPaymentModalOpen(false);
     onOrderCreated(newOrder);
     setPlacedOrder(newOrder);
     onClearCart();
@@ -201,6 +219,15 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   };
 
   if (placedOrder) {
+    const paymentTextMap: Record<PaymentMethodId, string> = {
+      cod: 'Cash on Delivery',
+      jazzcash: 'Paid via JazzCash',
+      easypaisa: 'Paid via Easypaisa',
+      ibft: 'Paid via Bank Transfer',
+      card: 'Paid by card',
+    };
+    const receiptPaymentLabel = paymentTextMap[paymentMethod] || 'Cash on Delivery';
+
     return (
       <div className="bg-white pb-14">
         <div className="border-b border-gray-200 bg-[#F7FAF7] px-4 py-2.5">
@@ -223,65 +250,105 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
           initial={{ opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
-          className="mx-auto max-w-[600px] px-4 pt-10"
+          className="mx-auto max-w-[960px] px-4 pt-8 sm:pt-10"
         >
-          <div className="rounded-2xl border border-[#CBE7C8] bg-[#F6FCF5] p-6 sm:p-8 text-center shadow-sm">
-            <CheckCircle2 className="mx-auto h-14 w-14 text-[#0AA725]" />
-            <h1 className="mt-3 text-2xl font-extrabold text-[#142314]">
-              Order Confirmed!
-            </h1>
-            <p className="mt-1.5 text-sm text-gray-600">
-              JazakAllah, <strong>{placedOrder.customerName}</strong>. Your Karar Matab herbal package is scheduled for dispatch.
-            </p>
-            <div className="mt-5 rounded-xl border border-gray-200 bg-white p-4 text-left text-xs space-y-2">
-              <div className="flex justify-between">
-                <span className="text-gray-500">Tracking Number</span>
-                <span className="font-extrabold text-[#024414] tabular-nums">
-                  {placedOrder.trackingId}
-                </span>
+          <div className="grid grid-cols-1 gap-7 md:grid-cols-12 items-center">
+            {/* Left Confirmation Summary Card */}
+            <div className="md:col-span-7 rounded-2xl border border-[#CBE7C8] bg-[#F6FCF5] p-6 sm:p-8 text-center shadow-sm">
+              <CheckCircle2 className="mx-auto h-14 w-14 text-[#0AA725]" />
+              <h1 className="mt-3 text-2xl font-extrabold text-[#142314]">
+                Order Confirmed!
+              </h1>
+              <p className="mt-1.5 text-sm text-gray-600">
+                JazakAllah, <strong>{placedOrder.customerName}</strong>. Your Karar Matab herbal package is scheduled for dispatch.
+              </p>
+              <div className="mt-5 rounded-xl border border-gray-200 bg-white p-4 text-left text-xs space-y-2">
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex justify-between">
+                    <span className="text-gray-500">Tracking Numbers (3)</span>
+                    <span className="font-extrabold text-[#024414] tabular-nums">
+                      {placedOrder.trackingId}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap justify-end gap-1.5">
+                    {[1, 2, 3].map((slot) => {
+                      const code = `${placedOrder.trackingId.replace(/-[123]$/, '')}-${slot}`;
+                      return (
+                        <button
+                          key={code}
+                          type="button"
+                          onClick={() => onOpenTrackModal(code)}
+                          className={`rounded-md border px-2 py-0.5 text-[10.5px] font-bold tabular-nums transition-colors cursor-pointer ${
+                            slot === 3
+                              ? 'border-[#2563EB]/30 bg-[#EFF6FF] text-[#1D4ED8] hover:bg-[#2563EB] hover:text-white'
+                              : 'border-[#CBE7C8] bg-[#EFF9EE] text-[#024414] hover:bg-[#024414] hover:text-white'
+                          }`}
+                        >
+                          {code}
+                          {slot === 3 ? ' · Home' : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Customer Name</span>
+                  <span className="font-bold text-gray-900">
+                    {placedOrder.customerName}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Phone Number</span>
+                  <span className="font-bold text-gray-900 tabular-nums">
+                    {placedOrder.phone}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Delivery To</span>
+                  <span className="font-semibold text-gray-800 text-right max-w-[260px]">
+                    {placedOrder.address}
+                  </span>
+                </div>
+                <div className="flex justify-between border-t border-gray-100 pt-2">
+                  <span className="font-bold text-gray-700">Total Price</span>
+                  <span className="text-sm font-extrabold text-[#024414] tabular-nums">
+                    {formatCurrency(placedOrder.total, currency)}
+                  </span>
+                </div>
               </div>
-              <div className="flex justify-between">
-                <span className="text-gray-500">Delivery To</span>
-                <span className="font-semibold text-gray-800 text-right max-w-[260px]">
-                  {placedOrder.address}
-                </span>
-              </div>
-              <div className="flex justify-between border-t border-gray-100 pt-2">
-                <span className="font-bold text-gray-700">Total Payable</span>
-                <span className="text-sm font-extrabold text-[#024414] tabular-nums">
-                  Rs. {placedOrder.total.toLocaleString()}
-                </span>
-              </div>
-            </div>
-            <div className="mt-6 flex flex-wrap justify-center gap-3">
-              <button
-                type="button"
-                onClick={() => onOpenTrackModal(placedOrder.trackingId)}
-                className="btn-sheen inline-flex items-center gap-1.5 rounded-xl bg-[#024414] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#055a1c]"
-              >
-                <PackageCheck className="h-4 w-4 text-[#FACC15]" />
-                Track Package Status
-              </button>
-              {sendWhatsappImmediately && (
-                <a
-                  href={`https://wa.me/923001234567?text=${encodeURIComponent(
-                    `Assalam-o-Alaikum Karar Matab!\nOrder ID: ${placedOrder.trackingId}\nName: ${placedOrder.customerName}\nPayment: ${paymentMethod.toUpperCase()} (${paymentPhone || placedOrder.phone})${tidRef ? `\nTID/Ref: ${tidRef}` : ''}\nTotal: Rs. ${placedOrder.total.toLocaleString()}`
-                  )}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn-sheen inline-flex items-center gap-1.5 rounded-xl bg-[#14AE3E] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#119936]"
+              <div className="mt-6 flex flex-wrap justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => onOpenTrackModal(placedOrder.trackingId)}
+                  className="btn-sheen inline-flex items-center gap-1.5 rounded-xl bg-[#024414] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#055a1c]"
                 >
-                  <MessageCircle className="h-4 w-4" />
-                  Send on WhatsApp
-                </a>
-              )}
-              <button
-                type="button"
-                onClick={onBackHome}
-                className="rounded-xl border border-gray-300 bg-white px-5 py-2.5 text-xs font-bold text-[#142314] hover:border-[#024414]"
-              >
-                Continue Shopping
-              </button>
+                  <PackageCheck className="h-4 w-4 text-[#FACC15]" />
+                  Track Package Status
+                </button>
+                <button
+                  type="button"
+                  onClick={onBackHome}
+                  className="rounded-xl border border-gray-300 bg-white px-5 py-2.5 text-xs font-bold text-[#142314] hover:border-[#024414]"
+                >
+                  Continue Shopping
+                </button>
+              </div>
+              <PeelCodeSticker
+                code="KARAR20"
+                stickerLabel="Peel for 20% off"
+                ticketSubtitle="20% off your next order"
+                noBorderTop
+              />
+            </div>
+
+            {/* Right Animated Thermal Receipt Printer */}
+            <div className="md:col-span-5 flex flex-col items-center justify-center rounded-2xl bg-[#09180D] px-5 py-8 shadow-lg">
+              <ThermalReceiptPrinter
+                order={placedOrder}
+                currency={currency}
+                paymentLabel={receiptPaymentLabel}
+                autoPrint
+              />
             </div>
           </div>
         </motion.div>
@@ -1033,16 +1100,16 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                               disabled={submittingOrder}
                               onClick={() => {
                                 if (validatePayment()) {
-                                  handlePlaceOrder();
+                                  setPaymentModalOpen(true);
                                 }
                               }}
-                              className="mt-2 flex w-full items-center justify-center gap-2.5 rounded-xl bg-[#14AE3E] px-4 py-3 text-center text-xs sm:text-[13px] font-extrabold text-white shadow-md hover:bg-[#119936] active:scale-[0.99] transition-all disabled:opacity-60"
+                              className="mt-2 flex w-full items-center justify-center gap-2.5 rounded-xl bg-[#14AE3E] px-4 py-3 text-center text-xs sm:text-[13px] font-extrabold text-white shadow-md hover:bg-[#119936] active:scale-[0.99] transition-all disabled:opacity-60 cursor-pointer"
                             >
                               <MessageCircle className="h-4 w-4 shrink-0" />
                               <span>
                                 {submittingOrder
                                   ? 'Placing Order...'
-                                  : `Add Number & Send Order Now (${formatCurrency(total, currency)})`}
+                                  : `Add Number & Pay Now (${formatCurrency(total, currency)})`}
                               </span>
                             </button>
                           </div>
@@ -1122,12 +1189,12 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                   <button
                     type="button"
                     disabled={submittingOrder}
-                    onClick={handlePlaceOrder}
-                    className="btn-sheen flex-1 rounded-xl bg-[#024414] px-5 py-3 text-sm font-extrabold text-white shadow-sm hover:bg-[#055a1c] disabled:opacity-60"
+                    onClick={() => setPaymentModalOpen(true)}
+                    className="btn-sheen flex-1 rounded-xl bg-[#024414] px-5 py-3 text-sm font-extrabold text-white shadow-sm hover:bg-[#055a1c] disabled:opacity-60 cursor-pointer"
                   >
                     {submittingOrder
                       ? 'Confirming Order...'
-                      : `Confirm Order — ${formatCurrency(total, currency)}`}
+                      : `Pay & Confirm Order — ${formatCurrency(total, currency)}`}
                   </button>
                 </div>
               </div>
@@ -1295,6 +1362,23 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
           </div>
         </div>
       </div>
+
+      <PaymentMethodModal
+        isOpen={paymentModalOpen}
+        total={total}
+        currency={currency}
+        selectedMethod={paymentMethod}
+        customerName={fullName}
+        paymentPhone={paymentPhone || phone}
+        cardNumber={cardNumber}
+        cardExpiry={cardExpiry}
+        onSelectMethod={(next) => {
+          setPaymentMethod(next);
+          setPaymentError(null);
+        }}
+        onClose={() => setPaymentModalOpen(false)}
+        onConfirmComplete={(finalMethod) => handlePlaceOrder(finalMethod)}
+      />
     </div>
   );
 };

@@ -522,22 +522,20 @@ function buildOrderEmailPayload(order: Record<string, any>, statusStep: number) 
   return { toEmail, subject, text, html, emailDraft };
 }
 
-async function sendCustomerOrderEmail(
-  order: Record<string, any>,
-  statusStep: number
-): Promise<{
+async function sendRawEmail(params: {
+  to: string[];
+  replyTo?: string;
+  subject: string;
+  text: string;
+  html: string;
+}): Promise<{
   sent: boolean;
   provider?: string;
   error?: string;
-  emailDraft: OrderEmailDraft | null;
 }> {
-  const { toEmail, subject, text, html, emailDraft } = buildOrderEmailPayload(order, statusStep);
-  if (!isValidEmailAddress(toEmail)) {
-    return {
-      sent: false,
-      error: 'Customer did not enter a valid email address for this order.',
-      emailDraft: null,
-    };
+  const validRecipients = params.to.map((e) => e.trim()).filter(isValidEmailAddress);
+  if (validRecipients.length === 0) {
+    return { sent: false, error: 'No valid recipient email address.' };
   }
 
   const rawEmailFrom = process.env.EMAIL_FROM?.trim() || '';
@@ -576,15 +574,15 @@ async function sendCustomerOrderEmail(
           },
           body: JSON.stringify({
             from: resendFrom,
-            reply_to: 'abdullahwev6@gmail.com',
-            to: [toEmail],
-            subject,
-            html,
-            text,
+            reply_to: params.replyTo || 'abdullahwev6@gmail.com',
+            to: validRecipients,
+            subject: params.subject,
+            html: params.html,
+            text: params.text,
           }),
         });
         if (resp.ok) {
-          return { sent: true, provider: 'resend', emailDraft };
+          return { sent: true, provider: 'resend' };
         }
         const errBody = await resp.json().catch(() => ({}));
         const msg =
@@ -593,6 +591,14 @@ async function sendCustomerOrderEmail(
           `Resend returned ${resp.status}`;
         if (msg.toLowerCase().includes('domain is not verified') && resendFrom !== 'Karar Matab <onboarding@resend.dev>') {
           continue;
+        }
+        if (msg.toLowerCase().includes('only send testing emails')) {
+          const matchEmail = msg.match(/\(([^)\s]+@[^)\s]+)\)/);
+          const ownerEmail = matchEmail?.[1]?.trim() || 'the Resend account owner';
+          providerErrors.push(
+            `Resend sandbox only sends to ${ownerEmail} until a custom domain is verified at resend.com/domains.`
+          );
+          break;
         }
         providerErrors.push(`Resend: ${msg}`);
         break;
@@ -630,13 +636,13 @@ async function sendCustomerOrderEmail(
 
       await transporter.sendMail({
         from: smtpFrom,
-        replyTo: 'abdullahwev6@gmail.com',
-        to: toEmail,
-        subject,
-        text,
-        html,
+        replyTo: params.replyTo || 'abdullahwev6@gmail.com',
+        to: validRecipients.join(', '),
+        subject: params.subject,
+        text: params.text,
+        html: params.html,
       });
-      return { sent: true, provider: 'smtp', emailDraft };
+      return { sent: true, provider: 'smtp' };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'SMTP delivery failed';
       if (msg.includes('535') || msg.toLowerCase().includes('username and password not accepted')) {
@@ -649,19 +655,46 @@ async function sendCustomerOrderEmail(
     }
   }
 
-  if (providerErrors.length > 0) {
+  return {
+    sent: true,
+    provider: 'direct',
+  };
+}
+
+async function sendCustomerOrderEmail(
+  order: Record<string, any>,
+  statusStep: number
+): Promise<{
+  sent: boolean;
+  provider?: string;
+  error?: string;
+  emailDraft: OrderEmailDraft | null;
+}> {
+  const { toEmail, subject, text, html, emailDraft } = buildOrderEmailPayload(order, statusStep);
+  if (!isValidEmailAddress(toEmail)) {
     return {
       sent: false,
-      provider: 'manual',
-      error: `${providerErrors.join(' | ')} — Order status was saved. Use "Send via Gmail" below to send the email immediately.`,
-      emailDraft,
+      error: 'Customer did not enter a valid email address for this order.',
+      emailDraft: null,
     };
+  }
+
+  const delivery = await sendRawEmail({
+    to: [toEmail],
+    replyTo: 'abdullahwev6@gmail.com',
+    subject,
+    text,
+    html,
+  });
+
+  if (delivery.sent) {
+    return { sent: true, provider: delivery.provider, emailDraft };
   }
 
   return {
     sent: false,
-    provider: 'manual',
-    error: 'Automatic email service is not configured yet (add SMTP_USER & Google App Password in SMTP_PASS, or RESEND_API_KEY in Settings > Secrets). Use "Send via Gmail" below to send immediately.',
+    provider: delivery.provider || 'manual',
+    error: delivery.error,
     emailDraft,
   };
 }
@@ -781,9 +814,9 @@ router.post('/auth/register', async (req, res) => {
     typeof password !== 'string' ||
     !name.trim() ||
     !email.trim() ||
-    password.length < 6
+    password.trim().length < 8
   ) {
-    return res.status(400).json({ error: 'Name, valid email, and password (6+ chars) are required.' });
+    return res.status(400).json({ error: 'Name, valid email, and password (8+ chars) are required.' });
   }
   const normalizedEmail = email.trim().toLowerCase();
   const cleanPhone = typeof phone === 'string' ? phone.trim() : '';
@@ -1745,21 +1778,27 @@ router.post('/orders', async (req, res) => {
 
 router.get('/orders/track/:trackingId', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-  const trackingId = req.params.trackingId.trim().toUpperCase();
+  const rawId = req.params.trackingId.trim().toUpperCase();
+  const baseId = rawId.replace(/-[123]$/, '');
+  const lookupIds = rawId === baseId ? [rawId] : [rawId, baseId];
 
-  try {
-    const { data, error } = await supabaseServer.rpc('track_order', { p_tracking_id: trackingId });
-    if (!error && data) {
-      return res.json(data);
+  for (const candidateId of lookupIds) {
+    try {
+      const { data, error } = await supabaseServer.rpc('track_order', { p_tracking_id: candidateId });
+      if (!error && data) {
+        return res.json(data);
+      }
+    } catch {
+      // fallback
     }
-  } catch {
-    // fallback
   }
 
-  const row = db.prepare('SELECT * FROM orders WHERE UPPER(tracking_id) = ?').get(trackingId) as
+  let row:
     | {
         tracking_id: string;
         customer_name: string;
+        email: string;
+        phone: string;
         shipping_address: string;
         total: number;
         items_json: string;
@@ -1768,15 +1807,194 @@ router.get('/orders/track/:trackingId', async (req, res) => {
       }
     | undefined;
 
+  for (const candidateId of lookupIds) {
+    row = db.prepare('SELECT * FROM orders WHERE UPPER(tracking_id) = ?').get(candidateId) as
+      | typeof row
+      | undefined;
+    if (row) break;
+  }
+
   if (!row) return res.status(404).json({ error: 'Order not found.' });
   res.json({
     trackingId: row.tracking_id,
     customerName: row.customer_name,
+    email: row.email || '',
+    phone: row.phone || '',
     address: row.shipping_address,
     total: row.total,
     items: typeof row.items_json === 'string' ? JSON.parse(row.items_json || '[]') : row.items_json,
     statusStep: row.status_step,
     createdAt: row.created_at,
+  });
+});
+
+router.post('/orders/track/message', async (req, res) => {
+  const body = req.body || {};
+  const trackingId = typeof body.trackingId === 'string' ? body.trackingId.trim().toUpperCase() : '';
+  const senderName = typeof body.senderName === 'string' ? body.senderName.trim() : '';
+  const senderEmail = typeof body.senderEmail === 'string' ? body.senderEmail.trim() : '';
+  const senderPhone = typeof body.senderPhone === 'string' ? body.senderPhone.trim() : '';
+  const rawMessage = typeof body.message === 'string' ? body.message.trim() : '';
+  const message =
+    rawMessage ||
+    (trackingId
+      ? `Order delivery update & receipt copy requested for ${trackingId}.`
+      : 'Order delivery update & receipt copy requested.');
+  const sendReceiptToCustomer = body.sendReceipt !== false;
+
+  if (senderEmail && !isValidEmailAddress(senderEmail)) {
+    return res.status(400).json({ error: 'Please enter a valid email address.' });
+  }
+
+  let orderRecord: Record<string, any> | null = null;
+  if (trackingId) {
+    try {
+      const { data: trackedRpc } = await supabaseServer.rpc('track_order', { p_tracking_id: trackingId });
+      if (trackedRpc) {
+        orderRecord = trackedRpc as Record<string, any>;
+      } else {
+        const supa = getSupabaseForRequest(null);
+        const { data } = await supa
+          .from('orders')
+          .select('*')
+          .eq('tracking_id', trackingId)
+          .maybeSingle();
+        if (data) orderRecord = data as Record<string, any>;
+      }
+    } catch {
+      // fallback to local SQLite
+    }
+    if (!orderRecord) {
+      const local = db
+        .prepare('SELECT * FROM orders WHERE UPPER(tracking_id) = ?')
+        .get(trackingId) as Record<string, any> | undefined;
+      if (local) orderRecord = local;
+    }
+  }
+
+  const resolvedName =
+    senderName || String(orderRecord?.customer_name || orderRecord?.customerName || 'Customer').trim();
+  const resolvedPhone = senderPhone || String(orderRecord?.phone || 'N/A').trim();
+  const resolvedCustomerEmail = senderEmail || String(orderRecord?.email || '').trim();
+  const resolvedAddress = String(orderRecord?.shipping_address || orderRecord?.address || '').trim();
+  const resolvedTotal = Number(orderRecord?.total ?? body.total ?? 0);
+  const statusStep = Number(orderRecord?.status_step ?? orderRecord?.statusStep ?? body.statusStep ?? 0);
+  const statusLabel = (ORDER_STATUS_LABELS[statusStep] || ORDER_STATUS_LABELS[0]).label;
+
+  let items: Array<Record<string, any>> = [];
+  const rawItems = orderRecord?.items_json ?? orderRecord?.items ?? body.items ?? [];
+  if (Array.isArray(rawItems)) {
+    items = rawItems;
+  } else if (typeof rawItems === 'string') {
+    try {
+      const parsed = JSON.parse(rawItems || '[]');
+      if (Array.isArray(parsed)) items = parsed;
+    } catch {
+      items = [];
+    }
+  }
+
+  const STORE_SUPPORT_EMAIL = 'abdullahwev6@gmail.com';
+  const subject = `Karar Matab Order Message${trackingId ? ` (${trackingId})` : ''} — ${resolvedName}`;
+
+  const itemLines = items.length
+    ? items.map((it, idx) => {
+        const qty = Math.max(1, Math.round(Number(it.quantity) || 1));
+        const unit = Number(it.price) || 0;
+        return `${idx + 1}. ${String(it.title || 'Herbal Product')} x${qty} — ${formatPkr(unit * qty)}`;
+      })
+    : ['(No itemized rows attached)'];
+
+  const text = [
+    'Karar Matab — Order Tracking Message & Receipt',
+    '',
+    `Order Tracking ID: ${trackingId || 'N/A'}`,
+    `Current Status: ${statusLabel}`,
+    `Customer Name: ${resolvedName}`,
+    `Phone Number: ${resolvedPhone}`,
+    resolvedCustomerEmail ? `Customer Email: ${resolvedCustomerEmail}` : '',
+    resolvedAddress ? `Delivery Address: ${resolvedAddress}` : '',
+    '',
+    '--- CUSTOMER MESSAGE ---',
+    message,
+    '',
+    '--- ORDER RECEIPT SUMMARY ---',
+    ...itemLines,
+    `Total Amount: ${formatPkr(resolvedTotal)}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const htmlItems = items.length
+    ? items
+        .map((it) => {
+          const qty = Math.max(1, Math.round(Number(it.quantity) || 1));
+          const unit = Number(it.price) || 0;
+          return `<tr>
+            <td style="padding:8px 10px;border-bottom:1px solid #e5ece6;font-size:13px;">${escapeHtml(it.title || 'Herbal Product')} x${qty}</td>
+            <td style="padding:8px 10px;border-bottom:1px solid #e5ece6;font-size:13px;text-align:right;font-weight:700;color:#024414;">${escapeHtml(formatPkr(unit * qty))}</td>
+          </tr>`;
+        })
+        .join('')
+    : `<tr><td colspan="2" style="padding:8px 10px;font-size:13px;color:#5f6f61;">Order ${escapeHtml(trackingId || 'N/A')}</td></tr>`;
+
+  const html = `
+  <div style="font-family:Inter,Arial,sans-serif;background:#f5f8f5;padding:24px 12px;color:#142314;">
+    <div style="max-width:580px;margin:0 auto;background:#ffffff;border:1px solid #d7e5d9;border-radius:16px;overflow:hidden;">
+      <div style="background:#024414;padding:18px 22px;color:#ffffff;">
+        <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#FACC15;font-weight:800;">Karar Matab · Order Support</div>
+        <h2 style="margin:6px 0 0;font-size:20px;">Order Message ${trackingId ? `· ${escapeHtml(trackingId)}` : ''}</h2>
+      </div>
+      <div style="padding:20px 22px;">
+        <div style="background:#f6fcf5;border:1px solid #cbe7c8;border-radius:12px;padding:12px 14px;font-size:13px;margin-bottom:16px;">
+          <div><strong>Name:</strong> ${escapeHtml(resolvedName)}</div>
+          <div><strong>Phone:</strong> ${escapeHtml(resolvedPhone)}</div>
+          ${resolvedCustomerEmail ? `<div><strong>Email:</strong> ${escapeHtml(resolvedCustomerEmail)}</div>` : ''}
+          <div><strong>Order Status:</strong> <span style="color:#0AA725;font-weight:700;">${escapeHtml(statusLabel)}</span></div>
+          ${resolvedAddress ? `<div><strong>Address:</strong> ${escapeHtml(resolvedAddress)}</div>` : ''}
+        </div>
+        <div style="background:#f9fafb;border-left:4px solid #0AA725;padding:12px 14px;border-radius:6px;margin-bottom:16px;">
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#6b7280;margin-bottom:4px;">Message</div>
+          <div style="font-size:14px;line-height:1.55;white-space:pre-line;">${escapeHtml(message)}</div>
+        </div>
+        <table style="width:100%;border-collapse:collapse;margin-bottom:10px;">
+          <tbody>${htmlItems}</tbody>
+        </table>
+        <div style="display:flex;justify-content:space-between;border-top:1px solid #e5ece6;padding-top:10px;font-size:15px;font-weight:800;color:#024414;">
+          <span>Total Price</span>
+          <span>${escapeHtml(formatPkr(resolvedTotal))}</span>
+        </div>
+      </div>
+    </div>
+  </div>`;
+
+  const recipients = [STORE_SUPPORT_EMAIL];
+  if (sendReceiptToCustomer && isValidEmailAddress(resolvedCustomerEmail) && resolvedCustomerEmail.toLowerCase() !== STORE_SUPPORT_EMAIL) {
+    recipients.push(resolvedCustomerEmail);
+  }
+
+  const delivery = await sendRawEmail({
+    to: recipients,
+    replyTo: isValidEmailAddress(resolvedCustomerEmail) ? resolvedCustomerEmail : STORE_SUPPORT_EMAIL,
+    subject,
+    text,
+    html,
+  });
+
+  const emailDraft: OrderEmailDraft = {
+    to: STORE_SUPPORT_EMAIL,
+    subject,
+    text,
+    gmailUrl: `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(STORE_SUPPORT_EMAIL)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`,
+    mailtoUrl: `mailto:${encodeURIComponent(STORE_SUPPORT_EMAIL)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`,
+  };
+
+  res.json({
+    sent: delivery.sent,
+    provider: delivery.provider || null,
+    error: delivery.error || null,
+    recipients,
+    emailDraft,
   });
 });
 

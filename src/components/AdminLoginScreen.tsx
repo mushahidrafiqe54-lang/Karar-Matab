@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { motion } from 'motion/react';
+import { motion, AnimatePresence } from 'motion/react';
 import {
   Mail,
   Lock,
@@ -46,6 +46,7 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
     return Boolean(window.localStorage.getItem(REMEMBER_EMAIL_KEY));
   });
   const [loading, setLoading] = useState(false);
+  const [signingSuccess, setSigningSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Forgot Password modal state
@@ -128,10 +129,13 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
         }
       }
 
+      setSigningSuccess(true);
+      await new Promise((resolve) => setTimeout(resolve, 380));
       onAdminClaimed();
       onAdminAuthenticated(data as UserSession);
     } catch (err) {
       console.error('[Admin Auth network error]', err);
+      setSigningSuccess(false);
       setError('Unable to reach authentication server. Please try again.');
     } finally {
       setLoading(false);
@@ -241,13 +245,18 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
 
           {/* Left Content Column */}
           <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+            initial={{ opacity: 0, y: 14 }}
+            animate={signingSuccess ? { opacity: 0, x: -16 } : { opacity: 1, y: 0, x: 0 }}
+            transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
             className="relative z-10 px-7 pt-7 pb-44 sm:px-12 sm:pt-9 lg:pl-14 lg:pr-24 lg:pt-10 lg:pb-40 max-w-[600px]"
           >
             {/* Top Brand Header — matches website Karar Matab logo */}
-            <div className="flex items-center gap-4">
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.38, delay: 0.05, ease: [0.22, 1, 0.36, 1] }}
+              className="flex items-center gap-4"
+            >
               <img
                 src="/assets/extracted/footer_leaf.png"
                 alt="Karar Matab Logo"
@@ -267,18 +276,28 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
                   <span className="h-[1px] w-7 bg-[#D9AA38]/80" />
                 </div>
               </div>
-            </div>
+            </motion.div>
 
             {/* Gold-outlined Admin Portal Badge */}
-            <div className="mt-6">
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.35, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
+              className="mt-6"
+            >
               <span className="inline-flex items-center gap-2 rounded-full border border-[#D9AA38]/85 bg-[#032614]/70 px-4 py-1.5 text-[11px] sm:text-[12px] font-semibold tracking-[0.14em] text-[#F5DF96] uppercase shadow-sm">
                 <ShieldCheck className="h-3.5 w-3.5 text-[#D9AA38]" />
                 ADMIN PORTAL
               </span>
-            </div>
+            </motion.div>
 
             {/* Main Heading */}
-            <div className="mt-5">
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.4, delay: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              className="mt-5"
+            >
               <h1 className="font-['Playfair_Display',Georgia,serif] text-[30px] sm:text-[38px] xl:text-[42px] font-semibold leading-[1.1] text-white">
                 Welcome to Your
                 <span className="block text-[36px] sm:text-[46px] xl:text-[52px] font-bold mt-0.5">
@@ -288,15 +307,18 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
               <p className="mt-3.5 text-[14px] sm:text-[15px] leading-relaxed text-white/90 max-w-[330px]">
                 Manage products, orders, customers and store operations.
               </p>
-            </div>
+            </motion.div>
 
             {/* Feature List */}
             <ul className="mt-6 max-w-[290px] divide-y divide-white/15">
-              {features.map((item) => {
+              {features.map((item, idx) => {
                 const Icon = item.icon;
                 return (
-                  <li
+                  <motion.li
                     key={item.label}
+                    initial={{ opacity: 0, x: -12 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ duration: 0.32, delay: 0.24 + idx * 0.05, ease: [0.22, 1, 0.36, 1] }}
                     className="group -mx-3 flex cursor-pointer items-center gap-3.5 rounded-xl px-3 py-2.5 transition-all duration-200 hover:translate-x-2 hover:bg-white/12 hover:shadow-[0_6px_18px_rgba(0,0,0,0.28)]"
                   >
                     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#1C572E]/85 border border-[#D9AA38]/40 text-[#F5DF96] shadow-inner transition-all duration-200 group-hover:scale-110 group-hover:border-[#F5DF96] group-hover:bg-[#D9AA38] group-hover:text-[#022C17] group-hover:shadow-[0_0_16px_rgba(217,170,56,0.65)]">
@@ -305,7 +327,7 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
                     <span className="text-[14px] sm:text-[15px] font-medium text-white/95 tracking-wide transition-colors duration-200 group-hover:text-[#F5DF96]">
                       {item.label}
                     </span>
-                  </li>
+                  </motion.li>
                 );
               })}
             </ul>
@@ -364,9 +386,13 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
 
           {/* Cream / Ivory Rounded Login Card */}
           <motion.div
-            initial={{ opacity: 0, y: 16, scale: 0.99 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+            initial={{ opacity: 0, y: 18, scale: 0.96 }}
+            animate={
+              signingSuccess
+                ? { opacity: 0, y: -10, scale: 0.95 }
+                : { opacity: 1, y: 0, scale: 1 }
+            }
+            transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
             className="relative z-10 w-full max-w-[430px] rounded-[24px] bg-[#FCFBF5] border border-[#E8E0C8] px-7 py-7 sm:px-9 sm:py-8 shadow-[0_22px_52px_rgba(2,44,23,0.12)]"
           >
             {/* Card Top Logo Lockup */}
@@ -492,23 +518,53 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
                 )}
 
                 {/* Large Dark Green Sign In Button */}
-                <button
+                <motion.button
                   type="submit"
-                  disabled={loading}
-                  className="mt-1 flex w-full items-center justify-center gap-2.5 rounded-lg bg-gradient-to-b from-[#0A5A2F] to-[#063D20] py-3 text-[15px] font-semibold text-white shadow-[0_6px_16px_rgba(6,61,32,0.28)] transition-all hover:from-[#0C6B38] hover:to-[#074826] hover:-translate-y-[1px] active:translate-y-0 disabled:opacity-70"
+                  disabled={loading || signingSuccess}
+                  whileHover={{ y: -1 }}
+                  whileTap={{ scale: 0.985 }}
+                  className="mt-1 flex w-full items-center justify-center gap-2.5 rounded-lg bg-gradient-to-b from-[#0A5A2F] to-[#063D20] py-3 text-[15px] font-semibold text-white shadow-[0_6px_16px_rgba(6,61,32,0.28)] transition-all hover:from-[#0C6B38] hover:to-[#074826] disabled:opacity-85 cursor-pointer"
                 >
-                  {loading ? (
-                    <>
-                      <Loader2 className="h-4.5 w-4.5 animate-spin" />
-                      <span>Signing In...</span>
-                    </>
-                  ) : (
-                    <>
-                      <LogIn className="h-4.5 w-4.5" />
-                      <span>Sign In</span>
-                    </>
-                  )}
-                </button>
+                  <AnimatePresence mode="wait" initial={false}>
+                    {signingSuccess ? (
+                      <motion.span
+                        key="btn-verified"
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -6 }}
+                        transition={{ duration: 0.16 }}
+                        className="inline-flex items-center gap-2"
+                      >
+                        <CheckCircle2 className="h-4.5 w-4.5 text-[#4ADE80]" />
+                        <span>Opening Dashboard...</span>
+                      </motion.span>
+                    ) : loading ? (
+                      <motion.span
+                        key="btn-loading"
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -6 }}
+                        transition={{ duration: 0.16 }}
+                        className="inline-flex items-center gap-2"
+                      >
+                        <Loader2 className="h-4.5 w-4.5 animate-spin" />
+                        <span>Signing In...</span>
+                      </motion.span>
+                    ) : (
+                      <motion.span
+                        key="btn-idle"
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -6 }}
+                        transition={{ duration: 0.16 }}
+                        className="inline-flex items-center gap-2"
+                      >
+                        <LogIn className="h-4.5 w-4.5" />
+                        <span>Sign In</span>
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
+                </motion.button>
               </form>
             ) : (
               /* Forgot Password Flow */

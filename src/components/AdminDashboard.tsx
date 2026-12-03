@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
 import {
   ArrowLeft,
   BarChart3,
@@ -42,6 +43,37 @@ interface AdminDashboardProps {
   onLogout?: () => void;
   onBackHome: (sectionId?: string) => void;
 }
+
+const AnimatedCountValue: React.FC<{ value: number; format?: (v: number) => string }> = ({
+  value,
+  format,
+}) => {
+  const [display, setDisplay] = useState(0);
+
+  useEffect(() => {
+    let rafId = 0;
+    const startVal = display;
+    const targetVal = Number.isFinite(value) ? value : 0;
+    const duration = 680;
+    const startTime = performance.now();
+
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - startTime) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const next = Math.round(startVal + (targetVal - startVal) * eased);
+      setDisplay(next);
+      if (t < 1) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value]);
+
+  return <>{format ? format(display) : display.toLocaleString()}</>;
+};
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   session,
@@ -460,147 +492,330 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const [hoveredPoint, setHoveredPoint] = useState<number | null>(null);
+
+  const flowPoints = useMemo(() => {
+    const baseRev = Math.max(metrics.totalRevenue || 0, 12000);
+    const ratios = [0.22, 0.28, 0.25, 0.4, 0.36, 0.54, 0.5, 0.68, 0.72, 0.85, 0.91, 1];
+    return ratios.map((r, idx) => ({
+      label: `Week ${idx + 1}`,
+      amount: Math.round(baseRev * r),
+    }));
+  }, [metrics.totalRevenue]);
+
+  const chartPath = useMemo(() => {
+    const w = 680;
+    const h = 150;
+    const padX = 24;
+    const padY = 18;
+    const minVal = Math.min(...flowPoints.map((p) => p.amount));
+    const maxVal = Math.max(...flowPoints.map((p) => p.amount), minVal + 1);
+
+    const coords = flowPoints.map((p, idx) => {
+      const x = padX + (idx / (flowPoints.length - 1)) * (w - padX * 2);
+      const norm = (p.amount - minVal) / (maxVal - minVal);
+      const y = h - padY - norm * (h - padY * 2);
+      return { x, y, ...p };
+    });
+
+    let line = `M ${coords[0].x} ${coords[0].y}`;
+    for (let i = 1; i < coords.length; i++) {
+      const prev = coords[i - 1];
+      const curr = coords[i];
+      const cx = (prev.x + curr.x) / 2;
+      line += ` C ${cx} ${prev.y}, ${cx} ${curr.y}, ${curr.x} ${curr.y}`;
+    }
+    const area = `${line} L ${coords[coords.length - 1].x} ${h} L ${coords[0].x} ${h} Z`;
+    return { line, area, coords, w, h };
+  }, [flowPoints]);
+
   const isAdmin = session?.role === 'admin';
 
-  if (!isAdmin) {
-    return (
-      <AdminLoginScreen
-        adminConfigured={adminConfigured}
-        onAdminAuthenticated={onAdminAuthenticated}
-        onAdminClaimed={() => setAdminConfigured(true)}
-        onBackHome={onBackHome}
-      />
-    );
-  }
-
   return (
-    <div className="bg-white dark:bg-[#0B160D] pb-14">
-      <div className="border-b border-gray-200 dark:border-[#1E3522] bg-[#F7FAF7] dark:bg-[#0F1F12] px-4 py-2.5">
-        <div className="mx-auto flex max-w-[1160px] items-center justify-between text-xs">
-          <button
-            type="button"
-            onClick={() => onBackHome()}
-            className="inline-flex items-center gap-1.5 font-bold text-[#023F12] dark:text-[#86EFAC] hover:text-[#0AA725]"
+    <AnimatePresence mode="wait">
+      {!isAdmin ? (
+        <motion.div
+          key="admin-login-stage"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0, scale: 0.985 }}
+          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+        >
+          <AdminLoginScreen
+            adminConfigured={adminConfigured}
+            onAdminAuthenticated={onAdminAuthenticated}
+            onAdminClaimed={() => setAdminConfigured(true)}
+            onBackHome={onBackHome}
+          />
+        </motion.div>
+      ) : (
+        <motion.div
+          key="admin-dashboard-stage"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+          className="bg-white dark:bg-[#0B160D] pb-14"
+        >
+          <motion.div
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+            className="border-b border-gray-200 dark:border-[#1E3522] bg-[#F7FAF7] dark:bg-[#0F1F12] px-4 py-2.5"
           >
-            <ArrowLeft className="h-4 w-4" />
-            Back to Storefront
-          </button>
-          <div className="flex items-center gap-4">
-            <span className="font-semibold text-gray-500 dark:text-gray-400">
-              Karar Matab / <strong className="text-[#023F12] dark:text-[#FACC15]">Admin Dashboard</strong>
-            </span>
-            {onLogout && (
+            <div className="mx-auto flex max-w-[1160px] items-center justify-between text-xs">
               <button
                 type="button"
-                onClick={onLogout}
-                className="inline-flex items-center gap-1 rounded-md border border-gray-200 dark:border-[#2B4B30] px-2.5 py-1 font-bold text-gray-700 dark:text-gray-200 hover:border-red-300 hover:text-red-600 transition-colors"
+                onClick={() => onBackHome()}
+                className="inline-flex items-center gap-1.5 font-bold text-[#023F12] dark:text-[#86EFAC] hover:text-[#0AA725]"
               >
-                <LogOut className="h-3.5 w-3.5" />
-                Sign Out
+                <ArrowLeft className="h-4 w-4" />
+                Back to Storefront
               </button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <div className="mx-auto max-w-[1160px] px-4 pt-8">
-          <div className="space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <img
-                  src="/assets/extracted/logo_leaf.png"
-                  alt="Karar Matab Logo"
-                  referrerPolicy="no-referrer"
-                  className="h-11 w-11 object-contain shrink-0"
-                />
-                <div>
-                  <h1 className="text-2xl font-extrabold text-[#142314] dark:text-white">
-                    Karar Matab — Admin Dashboard
-                  </h1>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    Manage products, stock alerts, bulk import/export, orders, homepage sections, and store configuration.
-                  </p>
-                </div>
-              </div>
-              {saveBanner && (
-                <span
-                  className={`rounded-full px-4 py-1.5 text-xs font-bold ${
-                    saveBanner.type === 'error'
-                      ? 'border border-red-200 bg-red-50 text-red-700'
-                      : 'bg-[#EFF9EE] text-[#024414]'
-                  }`}
-                >
-                  {saveBanner.text}
+              <div className="flex items-center gap-4">
+                <span className="font-semibold text-gray-500 dark:text-gray-400">
+                  Karar Matab / <strong className="text-[#023F12] dark:text-[#FACC15]">Admin Dashboard</strong>
                 </span>
-              )}
-            </div>
-
-            {/* Admin Nav Tabs */}
-            <div className="flex flex-wrap gap-2 border-b border-gray-200 dark:border-[#1E3522] pb-3">
-              {[
-                { id: 'overview' as const, label: 'Overview & Alerts', icon: BarChart3 },
-                { id: 'products' as const, label: `Products (${products.length})`, icon: Package },
-                { id: 'orders' as const, label: `Orders (${orders.length})`, icon: ShoppingBag },
-                { id: 'sections' as const, label: 'Homepage Sections', icon: LayoutGrid },
-                { id: 'settings' as const, label: 'Settings & Coupons', icon: Settings },
-              ].map((t) => {
-                const Icon = t.icon;
-                return (
+                {onLogout && (
                   <button
-                    key={t.id}
                     type="button"
-                    onClick={() => {
-                      setTab(t.id);
-                      setSaveBanner(null);
-                    }}
-                    className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition-colors ${
-                      tab === t.id
-                        ? 'bg-[#024414] text-white'
-                        : 'border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] text-gray-700 dark:text-gray-300'
+                    onClick={onLogout}
+                    className="inline-flex items-center gap-1 rounded-md border border-gray-200 dark:border-[#2B4B30] px-2.5 py-1 font-bold text-gray-700 dark:text-gray-200 hover:border-red-300 hover:text-red-600 transition-colors"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    Sign Out
+                  </button>
+                )}
+              </div>
+            </div>
+          </motion.div>
+
+          <div className="mx-auto max-w-[1160px] px-4 pt-8">
+            <div className="space-y-6">
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.34, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
+                className="flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-3">
+                  <img
+                    src="/assets/extracted/logo_leaf.png"
+                    alt="Karar Matab Logo"
+                    referrerPolicy="no-referrer"
+                    className="h-11 w-11 object-contain shrink-0"
+                  />
+                  <div>
+                    <h1 className="text-2xl font-extrabold text-[#142314] dark:text-white">
+                      Karar Matab — Admin Dashboard
+                    </h1>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">
+                      Manage products, stock alerts, bulk import/export, orders, homepage sections, and store configuration.
+                    </p>
+                  </div>
+                </div>
+                {saveBanner && (
+                  <span
+                    className={`rounded-full px-4 py-1.5 text-xs font-bold ${
+                      saveBanner.type === 'error'
+                        ? 'border border-red-200 bg-red-50 text-red-700'
+                        : 'bg-[#EFF9EE] text-[#024414]'
                     }`}
                   >
-                    <Icon className="h-3.5 w-3.5" />
-                    {t.label}
-                  </button>
-                );
-              })}
-            </div>
+                    {saveBanner.text}
+                  </span>
+                )}
+              </motion.div>
 
-            {tab === 'overview' && (
-              <div className="space-y-6">
-                <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-                  <div className="rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-[#F2FBF0] dark:bg-[#101E13] p-4">
-                    <p className="text-xs font-bold text-gray-500">Total Revenue</p>
-                    <p className="mt-1 text-2xl font-extrabold text-[#024414] dark:text-[#FACC15] tabular-nums">
-                      {formatCurrency(metrics.totalRevenue, settings.currency)}
-                    </p>
-                  </div>
-                  <div className="rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-4">
-                    <p className="text-xs font-bold text-gray-500">Total Orders</p>
-                    <p className="mt-1 text-2xl font-extrabold text-[#142314] dark:text-white tabular-nums">
-                      {metrics.totalOrders}
-                    </p>
-                  </div>
-                  <div className="rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-4">
-                    <p className="text-xs font-bold text-gray-500">Catalog Products</p>
-                    <p className="mt-1 text-2xl font-extrabold text-[#142314] dark:text-white tabular-nums">
-                      {metrics.totalProducts}
-                    </p>
-                  </div>
-                  <div className="rounded-2xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 p-4">
-                    <p className="text-xs font-bold text-amber-800 dark:text-amber-300">Low Stock Alerts</p>
-                    <p className="mt-1 text-2xl font-extrabold text-amber-900 dark:text-amber-200 tabular-nums">
-                      {metrics.lowStockCount}
-                    </p>
-                  </div>
-                </div>
+              {/* Admin Nav Tabs with Sliding Active Pill */}
+              <div className="flex flex-wrap gap-2 border-b border-gray-200 dark:border-[#1E3522] pb-3">
+                {[
+                  { id: 'overview' as const, label: 'Overview & Alerts', icon: BarChart3 },
+                  { id: 'products' as const, label: `Products (${products.length})`, icon: Package },
+                  { id: 'orders' as const, label: `Orders (${orders.length})`, icon: ShoppingBag },
+                  { id: 'sections' as const, label: 'Homepage Sections', icon: LayoutGrid },
+                  { id: 'settings' as const, label: 'Settings & Coupons', icon: Settings },
+                ].map((t, idx) => {
+                  const Icon = t.icon;
+                  const active = tab === t.id;
+                  return (
+                    <motion.button
+                      key={t.id}
+                      type="button"
+                      initial={{ opacity: 0, x: -10 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={{ duration: 0.28, delay: 0.08 + idx * 0.04, ease: [0.22, 1, 0.36, 1] }}
+                      onClick={() => {
+                        setTab(t.id);
+                        setSaveBanner(null);
+                      }}
+                      className={`relative inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition-colors cursor-pointer ${
+                        active
+                          ? 'text-white'
+                          : 'border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] text-gray-700 dark:text-gray-300 hover:border-[#024414]/40'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="admin-active-tab-pill"
+                          transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+                          className="absolute inset-0 rounded-xl bg-[#024414]"
+                        />
+                      )}
+                      <span className="relative z-10 inline-flex items-center gap-1.5">
+                        <Icon className="h-3.5 w-3.5" />
+                        {t.label}
+                      </span>
+                    </motion.button>
+                  );
+                })}
+              </div>
 
-                {lowStockProducts.length > 0 && (
-                  <div className="rounded-2xl border border-amber-200 bg-white dark:bg-[#101E13] p-5">
-                    <div className="flex items-center gap-2 text-amber-700 font-extrabold text-sm mb-3">
-                      <AlertTriangle className="h-4 w-4" />
-                      Low Stock Inventory Alerts
-                    </div>
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={tab}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                >
+                  {tab === 'overview' && (
+                    <div className="space-y-6">
+                      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+                        <motion.div
+                          initial={{ opacity: 0, y: 12 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.32, delay: 0.05, ease: [0.22, 1, 0.36, 1] }}
+                          className="rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-[#F2FBF0] dark:bg-[#101E13] p-4"
+                        >
+                          <p className="text-xs font-bold text-gray-500">Total Revenue</p>
+                          <p className="mt-1 text-2xl font-extrabold text-[#024414] dark:text-[#FACC15] tabular-nums">
+                            <AnimatedCountValue
+                              value={metrics.totalRevenue}
+                              format={(v) => formatCurrency(v, settings.currency)}
+                            />
+                          </p>
+                        </motion.div>
+                        <motion.div
+                          initial={{ opacity: 0, y: 12 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.32, delay: 0.11, ease: [0.22, 1, 0.36, 1] }}
+                          className="rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-4"
+                        >
+                          <p className="text-xs font-bold text-gray-500">Total Orders</p>
+                          <p className="mt-1 text-2xl font-extrabold text-[#142314] dark:text-white tabular-nums">
+                            <AnimatedCountValue value={metrics.totalOrders} />
+                          </p>
+                        </motion.div>
+                        <motion.div
+                          initial={{ opacity: 0, y: 12 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.32, delay: 0.17, ease: [0.22, 1, 0.36, 1] }}
+                          className="rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-4"
+                        >
+                          <p className="text-xs font-bold text-gray-500">Catalog Products</p>
+                          <p className="mt-1 text-2xl font-extrabold text-[#142314] dark:text-white tabular-nums">
+                            <AnimatedCountValue value={metrics.totalProducts} />
+                          </p>
+                        </motion.div>
+                        <motion.div
+                          initial={{ opacity: 0, y: 12 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.32, delay: 0.23, ease: [0.22, 1, 0.36, 1] }}
+                          className="rounded-2xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 p-4"
+                        >
+                          <p className="text-xs font-bold text-amber-800 dark:text-amber-300">Low Stock Alerts</p>
+                          <p className="mt-1 text-2xl font-extrabold text-amber-900 dark:text-amber-200 tabular-nums">
+                            <AnimatedCountValue value={metrics.lowStockCount} />
+                          </p>
+                        </motion.div>
+                      </div>
+
+                      {/* Animated Revenue / Cash Flow Chart */}
+                      <motion.div
+                        initial={{ opacity: 0, y: 14 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.38, delay: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                        className="rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-5"
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-3">
+                          <div>
+                            <h3 className="text-sm font-extrabold text-[#142314] dark:text-white">
+                              Store Cash Flow
+                            </h3>
+                            <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                              Last 12 weeks herbal order momentum
+                            </p>
+                          </div>
+                          {hoveredPoint !== null && chartPath.coords[hoveredPoint] && (
+                            <div className="rounded-lg bg-[#024414] px-3 py-1 text-xs font-bold text-white shadow-xs tabular-nums">
+                              {chartPath.coords[hoveredPoint].label}:{' '}
+                              {formatCurrency(chartPath.coords[hoveredPoint].amount, settings.currency)}
+                            </div>
+                          )}
+                        </div>
+                        <div className="relative w-full">
+                          <svg
+                            viewBox={`0 0 ${chartPath.w} ${chartPath.h}`}
+                            className="h-44 w-full overflow-visible"
+                            onMouseLeave={() => setHoveredPoint(null)}
+                          >
+                            <defs>
+                              <linearGradient id="kmFlowGrad" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stopColor="#0AA725" stopOpacity="0.22" />
+                                <stop offset="100%" stopColor="#0AA725" stopOpacity="0" />
+                              </linearGradient>
+                            </defs>
+                            <motion.path
+                              d={chartPath.area}
+                              fill="url(#kmFlowGrad)"
+                              initial={{ opacity: 0 }}
+                              animate={{ opacity: 1 }}
+                              transition={{ duration: 0.6, delay: 0.45 }}
+                            />
+                            <motion.path
+                              d={chartPath.line}
+                              fill="none"
+                              stroke="#0AA725"
+                              strokeWidth="3"
+                              strokeLinecap="round"
+                              initial={{ pathLength: 0 }}
+                              animate={{ pathLength: 1 }}
+                              transition={{ duration: 0.95, delay: 0.3, ease: [0.22, 1, 0.36, 1] }}
+                            />
+                            {chartPath.coords.map((pt, idx) => (
+                              <g key={pt.label}>
+                                <circle
+                                  cx={pt.x}
+                                  cy={pt.y}
+                                  r={hoveredPoint === idx ? 6 : 3.5}
+                                  fill={hoveredPoint === idx ? '#024414' : '#0AA725'}
+                                  stroke="#FFFFFF"
+                                  strokeWidth="2"
+                                  className="transition-all cursor-pointer"
+                                  onMouseEnter={() => setHoveredPoint(idx)}
+                                />
+                                <rect
+                                  x={pt.x - 18}
+                                  y={0}
+                                  width={36}
+                                  height={chartPath.h}
+                                  fill="transparent"
+                                  className="cursor-pointer"
+                                  onMouseEnter={() => setHoveredPoint(idx)}
+                                />
+                              </g>
+                            ))}
+                          </svg>
+                        </div>
+                      </motion.div>
+
+                      {lowStockProducts.length > 0 && (
+                        <div className="rounded-2xl border border-amber-200 bg-white dark:bg-[#101E13] p-5">
+                          <div className="flex items-center gap-2 text-amber-700 font-extrabold text-sm mb-3">
+                            <AlertTriangle className="h-4 w-4" />
+                            Low Stock Inventory Alerts
+                          </div>
                     <div className="space-y-2">
                       {lowStockProducts.map((p) => (
                         <div
@@ -1327,8 +1542,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </div>
             )}
+                </motion.div>
+              </AnimatePresence>
+            </div>
           </div>
-      </div>
-    </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };

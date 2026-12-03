@@ -16,6 +16,8 @@
   .dark body,
   .dark {
     color-scheme: dark;
+    background-color: #06140A;
+    color: #ecfdf5;
   }
 
   h1, h2, h3, .font-display {
@@ -131,4 +133,17 @@
   }
 }
 
+/* Circular Radial Theme Wipe via View Transitions API */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
 
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
