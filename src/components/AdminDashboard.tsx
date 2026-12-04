@@ -980,13 +980,58 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
                   </div>
 
-                  <input
-                    type="text"
-                    placeholder="Featured Image Path or URL"
-                    value={prodForm.image}
-                    onChange={(e) => setProdForm({ ...prodForm, image: e.target.value })}
-                    className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs"
-                  />
+                  <div>
+                    <input
+                      type="text"
+                      placeholder="Featured Image Path or URL"
+                      value={prodForm.image}
+                      onChange={(e) => setProdForm({ ...prodForm, image: e.target.value })}
+                      className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs"
+                    />
+                    <div className="mt-1.5 flex items-center justify-between gap-2">
+                      <label className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-[#0AA725]/60 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1.5 text-[11px] font-bold text-[#023F12] dark:text-[#86EFAC] hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors cursor-pointer">
+                        <span>📷 Upload Image File</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) {
+                              const reader = new FileReader();
+                              reader.onload = (event) => {
+                                if (typeof event.target?.result === 'string') {
+                                  setProdForm({ ...prodForm, image: event.target.result });
+                                }
+                              };
+                              reader.readAsDataURL(file);
+                            }
+                          }}
+                        />
+                      </label>
+                      <div className="flex items-center gap-1">
+                        {[
+                          '/assets/extracted/best_1.png',
+                          '/assets/extracted/best_2.png',
+                          '/assets/extracted/best_3.png',
+                        ].map((presetImg, idx) => (
+                          <button
+                            key={presetImg}
+                            type="button"
+                            onClick={() => setProdForm({ ...prodForm, image: presetImg })}
+                            title={`Pick preset #${idx + 1}`}
+                            className={`h-7 w-7 rounded border overflow-hidden bg-white ${
+                              prodForm.image === presetImg
+                                ? 'border-[#0AA725] ring-1 ring-[#0AA725]'
+                                : 'border-gray-300 dark:border-emerald-800'
+                            }`}
+                          >
+                            <img src={presetImg} alt="" className="h-full w-full object-contain" />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
                   <input
                     type="text"
                     placeholder="Sizes (comma separated)"

@@ -87,6 +87,12 @@ import { FooterSkywriting } from './components/FooterSkywriting';
 import { SignInModal } from './components/SignInModal';
 import { SignInRewardModal } from './components/ClaimRewardButton';
 import { PWAInstallButton, OfflineIndicator } from './components/PWAInstallButton';
+import { KararMatabLiveChat } from './components/KararMatabLiveChat';
+import {
+  VoiceGreetingHologram,
+  HologramSearchOverlay,
+  speakVoicePrompt,
+} from './components/VoiceSearchHologram';
 import { supabase, supabaseFetchStorefront, supabaseSignOut, supabaseUpdatePassword } from './lib/supabase';
 
 const DEFAULT_PRODUCTS: StoreProduct[] = ALL_PRODUCTS.map((p, idx) => ({
@@ -245,6 +251,12 @@ export default function App() {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const headerCartBtnRef = useRef<HTMLButtonElement | null>(null);
   const [voiceListening, setVoiceListening] = useState(false);
+  const [voiceGreetingOpen, setVoiceGreetingOpen] = useState(false);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const [hologramSearchQuery, setHologramSearchQuery] = useState<string | null>(null);
+  const greetingTimerRef = useRef<number | null>(null);
+  const hologramTimerRef = useRef<number | null>(null);
+  const speechRecognitionRef = useRef<{ stop: () => void } | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
   const [cartInitialView, setCartInitialView] = useState<'bag' | 'checkout'>('bag');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -523,14 +535,17 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setSearchOpen(false);
+        setVoiceGreetingOpen(false);
       }
     };
     const onPointerDown = (e: MouseEvent) => {
+      if (voiceGreetingOpen || hologramSearchQuery) return;
       if (
         searchContainerRef.current &&
         !searchContainerRef.current.contains(e.target as Node)
       ) {
         setSearchOpen(false);
+        setVoiceNotice(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -540,7 +555,7 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('mousedown', onPointerDown);
     };
-  }, [searchOpen]);
+  }, [searchOpen, voiceGreetingOpen, hologramSearchQuery]);
 
   useEffect(() => {
     const onHashChange = () => setRoute(hashToRoute(window.location.hash));
@@ -753,55 +768,139 @@ export default function App() {
     setSearchQuery('');
   };
 
+  const POPULAR_SEARCHES = [
+    'Pure Sidr & Herbal Majoon',
+    'Digestive Plus Herbal Powder',
+    'Joshanda Herbal Syrup',
+    'Joint Care Herbal Capsule',
+    'Immunity Booster Herbal Drink',
+    'Haldi & Saffron Balm Jar',
+  ];
+
+  const openSmartSearch = () => {
+    setSearchOpen(true);
+    setVoiceNotice(null);
+    setVoiceGreetingOpen(true);
+    speakVoicePrompt('Hello sir, I can help you Karar Matab');
+    if (greetingTimerRef.current) {
+      window.clearTimeout(greetingTimerRef.current);
+    }
+    greetingTimerRef.current = window.setTimeout(() => {
+      setVoiceGreetingOpen(false);
+      window.setTimeout(() => searchInputRef.current?.focus(), 80);
+    }, 1850);
+  };
+
+  const triggerHologramSearch = (rawQuery: string, afterTransition?: () => void) => {
+    const clean = rawQuery.trim();
+    if (!clean) {
+      handleGlobalSearch('');
+      setSearchOpen(false);
+      return;
+    }
+    setVoiceGreetingOpen(false);
+    setSearchOpen(false);
+    setVoiceNotice(null);
+    setHologramSearchQuery(clean);
+    speakVoicePrompt(`Searching for ${clean}`);
+    if (hologramTimerRef.current) {
+      window.clearTimeout(hologramTimerRef.current);
+    }
+    hologramTimerRef.current = window.setTimeout(() => {
+      setHologramSearchQuery(null);
+      if (afterTransition) {
+        afterTransition();
+      } else {
+        handleGlobalSearch(clean);
+      }
+    }, 1300);
+  };
+
   const startVoiceSearchHeader = () => {
+    if (voiceListening && speechRecognitionRef.current) {
+      speechRecognitionRef.current.stop();
+      setVoiceListening(false);
+      return;
+    }
+
+    setVoiceNotice(null);
     const win = window as unknown as {
       SpeechRecognition?: new () => {
         lang: string;
         interimResults: boolean;
         onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-        onerror: () => void;
+        onerror: (ev?: { error?: string }) => void;
         onend: () => void;
         start: () => void;
+        stop: () => void;
       };
       webkitSpeechRecognition?: new () => {
         lang: string;
         interimResults: boolean;
         onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-        onerror: () => void;
+        onerror: (ev?: { error?: string }) => void;
         onend: () => void;
         start: () => void;
+        stop: () => void;
       };
     };
 
     const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
     if (!SpeechRec) {
-      if (isAdminSearchIntent(searchQuery)) {
-        navigate({ type: 'admin' });
-        setSearchQuery('');
-      } else {
-        navigate({ type: 'shop', query: searchQuery });
-      }
+      setVoiceNotice('Microphone access blocked. Allow mic permission or type your search.');
       return;
     }
-    const recognition = new SpeechRec();
-    recognition.lang = 'en-US';
-    recognition.interimResults = false;
-    setVoiceListening(true);
-    recognition.onresult = (e) => {
-      const transcript = e.results[0]?.[0]?.transcript || '';
-      if (transcript) {
-        if (isAdminSearchIntent(transcript)) {
-          navigate({ type: 'admin' });
-          setSearchQuery('');
-        } else {
+
+    try {
+      const recognition = new SpeechRec();
+      speechRecognitionRef.current = recognition;
+      recognition.lang = 'en-US';
+      recognition.interimResults = false;
+      setVoiceListening(true);
+      recognition.onresult = (e) => {
+        const transcript = e.results[0]?.[0]?.transcript?.trim() || '';
+        setVoiceListening(false);
+        if (transcript) {
+          setSearchOpen(true);
           setSearchQuery(transcript);
-          navigate({ type: 'shop', query: transcript });
+          window.setTimeout(() => searchInputRef.current?.focus(), 50);
+          if (isAdminSearchIntent(transcript)) {
+            triggerHologramSearch(transcript, () => {
+              navigate({ type: 'admin' });
+              setSearchQuery('');
+            });
+          } else {
+            const exact = products.find((p) =>
+              p.title.toLowerCase().includes(transcript.toLowerCase())
+            );
+            triggerHologramSearch(transcript, () => {
+              if (exact) {
+                openQuickView(exact);
+                setSearchQuery('');
+              } else {
+                navigate({ type: 'shop', query: transcript });
+              }
+            });
+          }
         }
-      }
-    };
-    recognition.onerror = () => setVoiceListening(false);
-    recognition.onend = () => setVoiceListening(false);
-    recognition.start();
+      };
+      recognition.onerror = (ev) => {
+        setVoiceListening(false);
+        const errCode = ev?.error || '';
+        if (errCode === 'not-allowed' || errCode === 'service-not-allowed' || errCode === 'audio-capture') {
+          setVoiceNotice('Microphone access blocked. Allow mic permission or type your search.');
+        } else {
+          setVoiceNotice('Microphone access blocked. Allow mic permission or type your search.');
+        }
+      };
+      recognition.onend = () => {
+        setVoiceListening(false);
+      };
+      recognition.start();
+    } catch {
+      setVoiceListening(false);
+      setVoiceNotice('Microphone access blocked. Allow mic permission or type your search.');
+    }
   };
 
   const fetchAiRecommendations = async (goalOverride?: string) => {
@@ -1130,12 +1229,11 @@ export default function App() {
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!searchOpen) {
-                  setSearchOpen(true);
+                  openSmartSearch();
                   return;
                 }
                 if (searchQuery.trim()) {
-                  handleGlobalSearch(searchQuery);
-                  setSearchOpen(false);
+                  triggerHologramSearch(searchQuery);
                 } else {
                   setSearchOpen(false);
                 }
@@ -1152,10 +1250,9 @@ export default function App() {
                 whileTap={{ scale: 0.94 }}
                 onClick={() => {
                   if (!searchOpen) {
-                    setSearchOpen(true);
+                    openSmartSearch();
                   } else if (searchQuery.trim()) {
-                    handleGlobalSearch(searchQuery);
-                    setSearchOpen(false);
+                    triggerHologramSearch(searchQuery);
                   } else {
                     setSearchOpen(false);
                   }
@@ -1270,7 +1367,7 @@ export default function App() {
             </motion.form>
 
             <AnimatePresence>
-              {searchOpen && searchQuery.trim() && (
+              {searchOpen && (
                 <motion.div
                   initial={{ opacity: 0, y: -6, scale: 0.98 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -1278,74 +1375,167 @@ export default function App() {
                   transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
                   className="absolute left-0 right-0 mx-auto max-w-[460px] top-full z-40 mt-1.5 rounded-xl border border-gray-200 dark:border-emerald-900 bg-white dark:bg-[#0D2112] shadow-xl overflow-hidden"
                 >
-                  {searchQuery.trim().toLowerCase().includes('admin') && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigate({ type: 'admin' });
-                        setSearchQuery('');
-                        setSearchOpen(false);
-                      }}
-                      className="flex w-full items-center justify-between gap-3 bg-[#063D20] px-4 py-2.5 text-left text-xs font-extrabold text-white hover:bg-[#08512A] border-b border-[#D9AA38]/40 transition-colors"
-                    >
-                      <span className="inline-flex items-center gap-2">
-                        <ShieldCheck className="h-4 w-4 text-[#D9AA38]" />
-                        <span>Karar Matab Admin Portal — Login / Dashboard</span>
-                      </span>
-                      <span className="text-[#D9AA38]">Open →</span>
-                    </button>
-                  )}
-                  {searchResults.length > 0 ? (
-                    <>
-                      {searchResults.map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => {
-                            openQuickView(item);
-                            setSearchQuery('');
-                            setSearchOpen(false);
-                          }}
-                          className="flex w-full items-center gap-3 px-4 py-2 text-left hover:bg-[#F2FBF0] dark:hover:bg-emerald-900/50 border-b border-gray-100 dark:border-emerald-900/60 transition-colors"
-                        >
-                          <img
-                            src={item.image}
-                            alt={item.title}
-                            referrerPolicy="no-referrer"
-                            className="h-9 w-10 object-contain rounded bg-white"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs font-bold text-gray-900 dark:text-white">{item.title}</p>
-                            <p className="text-[11px] font-semibold text-[#023F12] dark:text-[#FACC15] tabular-nums">
-                              {formatCurrency(item.price, settings.currency)}
-                            </p>
-                          </div>
-                        </button>
-                      ))}
+                  {voiceNotice && (
+                    <div className="flex items-center justify-between gap-2 bg-gray-100 dark:bg-emerald-950/90 px-3.5 py-2 text-[11px] font-medium text-gray-700 dark:text-emerald-200 border-b border-gray-200 dark:border-emerald-900">
+                      <span>{voiceNotice}</span>
                       <button
                         type="button"
-                        onClick={() => {
-                          navigate({ type: 'shop', query: searchQuery.trim() });
-                          setSearchQuery('');
-                          setSearchOpen(false);
-                        }}
-                        className="block w-full bg-[#F2FBF0] dark:bg-emerald-950 px-4 py-2 text-center text-xs font-bold text-[#023F12] dark:text-[#86EFAC] hover:bg-[#e3f7df] transition-colors"
+                        onClick={() => setVoiceNotice(null)}
+                        aria-label="Dismiss microphone message"
+                        className="text-gray-400 hover:text-gray-700 dark:hover:text-white shrink-0"
                       >
-                        Search &amp; Filter &ldquo;{searchQuery.trim()}&rdquo; with AI →
+                        <X className="h-3.5 w-3.5" />
                       </button>
-                    </>
+                    </div>
+                  )}
+
+                  {voiceListening && (
+                    <div className="flex items-center gap-2 bg-[#EFF9EE] dark:bg-emerald-950 px-3.5 py-2 text-xs font-bold text-[#023F12] dark:text-[#86EFAC] border-b border-[#CBE7C8] dark:border-emerald-900">
+                      <span className="h-2 w-2 rounded-full bg-red-500 animate-ping" />
+                      <span>Listening... Speak a herbal remedy or product name</span>
+                    </div>
+                  )}
+
+                  {!searchQuery.trim() ? (
+                    <div className="p-3.5">
+                      <p className="text-[10px] font-extrabold uppercase tracking-wider text-gray-400 dark:text-emerald-300/60">
+                        POPULAR SEARCHES
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {POPULAR_SEARCHES.map((term) => (
+                          <button
+                            key={term}
+                            type="button"
+                            onClick={() => {
+                              setSearchQuery(term);
+                              const matched = products.find(
+                                (p) =>
+                                  p.title.toLowerCase() === term.toLowerCase() ||
+                                  p.title.toLowerCase().includes(term.toLowerCase())
+                              );
+                              triggerHologramSearch(term, () => {
+                                if (matched) {
+                                  openQuickView(matched);
+                                } else {
+                                  navigate({ type: 'shop', query: term });
+                                }
+                              });
+                            }}
+                            className="rounded-lg border border-gray-200 dark:border-emerald-800 bg-gray-50 dark:bg-[#081A0D] px-2.5 py-1.5 text-xs font-semibold text-gray-800 dark:text-emerald-100 hover:border-[#0AA725] hover:bg-[#EFF9EE] hover:text-[#023F12] dark:hover:bg-emerald-900/60 transition-colors cursor-pointer"
+                          >
+                            {term}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigate({ type: 'shop', query: searchQuery.trim() });
-                        setSearchQuery('');
-                        setSearchOpen(false);
-                      }}
-                      className="block w-full px-4 py-3 text-left text-xs font-semibold text-gray-600 dark:text-emerald-200 hover:bg-gray-50 transition-colors"
-                    >
-                      Ask AI Search for &ldquo;{searchQuery.trim()}&rdquo; →
-                    </button>
+                    <>
+                      {searchQuery.trim().toLowerCase().includes('admin') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            triggerHologramSearch('Admin Portal', () => {
+                              navigate({ type: 'admin' });
+                              setSearchQuery('');
+                            });
+                          }}
+                          className="flex w-full items-center justify-between gap-3 bg-[#063D20] px-4 py-2.5 text-left text-xs font-extrabold text-white hover:bg-[#08512A] border-b border-[#D9AA38]/40 transition-colors"
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <ShieldCheck className="h-4 w-4 text-[#D9AA38]" />
+                            <span>Karar Matab Admin Portal — Login / Dashboard</span>
+                          </span>
+                          <span className="text-[#D9AA38]">Open →</span>
+                        </button>
+                      )}
+                      {searchResults.length > 0 ? (
+                        <>
+                          {searchResults.map((item) => (
+                            <div
+                              key={item.id}
+                              onClick={() => {
+                                triggerHologramSearch(item.title, () => {
+                                  openQuickView(item);
+                                  setSearchQuery('');
+                                });
+                              }}
+                              role="button"
+                              tabIndex={0}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  triggerHologramSearch(item.title, () => {
+                                    openQuickView(item);
+                                    setSearchQuery('');
+                                  });
+                                }
+                              }}
+                              className="flex w-full items-center gap-3 px-4 py-2 text-left hover:bg-[#F2FBF0] dark:hover:bg-emerald-900/50 border-b border-gray-100 dark:border-emerald-900/60 transition-colors cursor-pointer"
+                            >
+                              <img
+                                src={item.image}
+                                alt={item.title}
+                                referrerPolicy="no-referrer"
+                                className="h-9 w-10 object-contain rounded bg-white"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-xs font-bold text-gray-900 dark:text-white">
+                                  {item.title}
+                                </p>
+                                <p className="text-[11px] font-semibold text-[#023F12] dark:text-[#FACC15] tabular-nums">
+                                  {formatCurrency(item.price, settings.currency)}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  addToCart(
+                                    {
+                                      id: item.id,
+                                      title: item.title,
+                                      price: item.price,
+                                      image: item.image,
+                                    },
+                                    false
+                                  );
+                                }}
+                                className="rounded-md bg-[#023F12] hover:bg-[#0AA725] px-2.5 py-1 text-[11px] font-bold text-white transition-colors shrink-0 cursor-pointer"
+                              >
+                                Add
+                              </button>
+                            </div>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const q = searchQuery.trim();
+                              triggerHologramSearch(q, () => {
+                                navigate({ type: 'shop', query: q });
+                                setSearchQuery('');
+                              });
+                            }}
+                            className="block w-full bg-[#F2FBF0] dark:bg-emerald-950 px-4 py-2 text-center text-xs font-bold text-[#023F12] dark:text-[#86EFAC] hover:bg-[#e3f7df] transition-colors cursor-pointer"
+                          >
+                            View all {searchResults.length} result{searchResults.length === 1 ? '' : 's'} on page →
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const q = searchQuery.trim();
+                            triggerHologramSearch(q, () => {
+                              navigate({ type: 'shop', query: q });
+                              setSearchQuery('');
+                            });
+                          }}
+                          className="block w-full px-4 py-3 text-left text-xs font-semibold text-gray-600 dark:text-emerald-200 hover:bg-gray-50 transition-colors cursor-pointer"
+                        >
+                          Search &ldquo;{searchQuery.trim()}&rdquo; →
+                        </button>
+                      )}
+                    </>
                   )}
                 </motion.div>
               )}
@@ -1379,19 +1569,8 @@ export default function App() {
             <PWAInstallButton />
           </div>
 
-          {/* Right Controls: Language, Theme, Account, Admin, Cart & Track Button */}
+          {/* Right Controls: Theme, Account, Admin, Cart & Track Button */}
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-            <motion.button
-              type="button"
-              whileHover={{ scale: 1.04 }}
-              whileTap={{ scale: 0.95 }}
-              onClick={() => setLang((prev) => (prev === 'en' ? 'ur' : 'en'))}
-              title="Switch English / Urdu"
-              className="hidden sm:inline-flex items-center gap-1 rounded-md border border-gray-200 dark:border-emerald-800 px-2 py-1.5 text-[11px] font-bold text-[#142314] dark:text-emerald-100 hover:border-[#0AA725] transition-colors"
-            >
-              <Languages className="h-3.5 w-3.5 text-[#0AA725]" />
-              <span>{lang === 'en' ? 'اردو' : 'EN'}</span>
-            </motion.button>
 
             <motion.button
               type="button"
@@ -3663,6 +3842,30 @@ export default function App() {
       />
       <GlobalFlyToBagOverlay targetRef={headerCartBtnRef} />
       <OfflineIndicator />
+      <KararMatabLiveChat />
+      <VoiceGreetingHologram
+        open={voiceGreetingOpen}
+        onClose={() => {
+          if (greetingTimerRef.current) {
+            window.clearTimeout(greetingTimerRef.current);
+          }
+          setVoiceGreetingOpen(false);
+          window.setTimeout(() => searchInputRef.current?.focus(), 60);
+        }}
+      />
+      <HologramSearchOverlay
+        query={hologramSearchQuery}
+        onCancel={() => {
+          if (hologramTimerRef.current) {
+            window.clearTimeout(hologramTimerRef.current);
+          }
+          const q = hologramSearchQuery;
+          setHologramSearchQuery(null);
+          if (q) {
+            handleGlobalSearch(q);
+          }
+        }}
+      />
     </div>
     </MotionConfig>
   );

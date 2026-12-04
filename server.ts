@@ -30,10 +30,15 @@ async function start() {
         try {
           const result = await vite.transformRequest('/@vite/client');
           if (!result) return next();
-          const code = result.code.replace(
-            /transport\.connect\(createHMRHandler\(handleMessage\)\);?/,
-            '/* HMR disabled via DISABLE_HMR=true */'
-          );
+          const code = result.code
+            .replace(
+              /transport\.connect\(createHMRHandler\(handleMessage\)\);?/,
+              '/* HMR disabled via DISABLE_HMR=true */'
+            )
+            .replace(
+              /else throw new SendBeforeConnectError\([^)]*\);/g,
+              'else return;'
+            );
           res.status(200).set('Content-Type', 'application/javascript; charset=utf-8').send(code);
         } catch (err) {
           next(err);
