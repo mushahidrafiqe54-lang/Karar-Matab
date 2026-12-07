@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { MessageCircle, X, Send, User, Mail, ChevronRight, RotateCcw } from 'lucide-react';
+import { GlowingOrbitalRing } from './MotionPrimitives';
 
 interface ChatMessage {
   id: string;
@@ -159,19 +160,25 @@ export const KararMatabLiveChat: React.FC = () => {
             setIsOpen((prev) => !prev);
           }}
           aria-label="Open Karar Matab Support Chat"
-          className="fixed bottom-5 right-5 z-[998] flex h-14 w-14 items-center justify-center rounded-full bg-[#023F12] text-white shadow-[0_8px_30px_rgba(2,63,18,0.45)] border-2 border-emerald-400/40 hover:bg-[#064E22] transition-colors cursor-pointer"
+          className="fixed bottom-5 right-5 z-[998] inline-flex items-center justify-center rounded-full text-white shadow-[0_8px_30px_rgba(2,63,18,0.45)] cursor-pointer"
         >
-          {isOpen ? (
-            <X className="h-6 w-6" />
-          ) : (
-            <div className="relative flex items-center justify-center">
-              <MessageCircle className="h-6 w-6 text-white" />
-              <span className="absolute -top-1 -right-1 flex h-3 w-3">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                <span className="relative inline-flex h-3 w-3 rounded-full bg-[#0AA725]" />
-              </span>
-            </div>
-          )}
+          <GlowingOrbitalRing
+            tone="gold"
+            ringPadding="p-[3px]"
+            innerClassName="h-14 w-14 bg-[#023F12] hover:bg-[#064E22] transition-colors text-white"
+          >
+            {isOpen ? (
+              <X className="h-6 w-6" />
+            ) : (
+              <div className="relative flex items-center justify-center">
+                <MessageCircle className="h-6 w-6 text-white" />
+                <span className="absolute -top-1 -right-1 flex h-3 w-3">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                  <span className="relative inline-flex h-3 w-3 rounded-full bg-[#0AA725]" />
+                </span>
+              </div>
+            )}
+          </GlowingOrbitalRing>
         </motion.button>
       )}
 
@@ -188,13 +195,18 @@ export const KararMatabLiveChat: React.FC = () => {
             {/* Header */}
             <div className="flex items-center justify-between bg-[#023F12] px-4 py-3.5 text-white">
               <div className="flex items-center gap-3">
-                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-white p-1 shadow-sm">
+                <GlowingOrbitalRing
+                  tone="gold"
+                  ringPadding="p-[2.5px]"
+                  innerClassName="h-9 w-9 bg-white p-1 shadow-sm"
+                  className="shrink-0"
+                >
                   <img
                     src="/assets/extracted/logo_leaf.png"
                     alt="Karar Matab"
                     className="h-full w-full object-contain"
                   />
-                </div>
+                </GlowingOrbitalRing>
                 <div>
                   <h3 className="text-sm font-extrabold tracking-tight">Karar Matab</h3>
                   <p className="text-[10px] text-emerald-200/90 font-medium flex items-center gap-1">
