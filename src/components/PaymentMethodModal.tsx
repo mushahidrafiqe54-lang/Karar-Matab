@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Check, Loader2, Lock, Wifi, X } from 'lucide-react';
 import { formatCurrency } from '../i18n/translations';
 import { StoreSettings } from '../types/store';
+import { PaymentCardBrandBadge } from './PaymentBrandIcons';
 
 export type PaymentMethodId = 'jazzcash' | 'easypaisa' | 'ibft' | 'card' | 'cod';
 
@@ -219,10 +220,16 @@ export const PaymentMethodModal: React.FC<PaymentMethodModalProps> = ({
                     </span>
                   </div>
 
-                  {/* Chip & Contactless Icon */}
-                  <div className="relative z-10 flex items-center gap-2">
-                    <div className="h-6 w-8 rounded-md border border-white/35 bg-gradient-to-br from-white/30 to-white/10 shadow-inner" />
-                    <Wifi className="h-4 w-4 rotate-90 text-white/80" />
+                  {/* Chip & Contactless Icon + Brand Logo */}
+                  <div className="relative z-10 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <div className="h-6 w-8 rounded-md border border-white/35 bg-gradient-to-br from-white/30 to-white/10 shadow-inner" />
+                      <Wifi className="h-4 w-4 rotate-90 text-white/80" />
+                    </div>
+                    <PaymentCardBrandBadge
+                      method={activeVisual.id}
+                      className="h-11 w-11 shrink-0"
+                    />
                   </div>
 
                   {/* Bottom Name & Tag */}
@@ -260,9 +267,9 @@ export const PaymentMethodModal: React.FC<PaymentMethodModalProps> = ({
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <span
-                        className="h-6 w-8 shrink-0 rounded-md border border-white/20 shadow-xs"
-                        style={{ background: m.swatchGradient }}
+                      <PaymentCardBrandBadge
+                        method={m.id}
+                        className={m.id === 'ibft' ? 'h-6 w-6 shrink-0 mx-1' : 'h-6 w-8 shrink-0 rounded-md p-0.5'}
                       />
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-white leading-tight truncate">

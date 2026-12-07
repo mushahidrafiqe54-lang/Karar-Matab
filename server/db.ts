@@ -56,12 +56,15 @@ export function verifySecret(secret: string, stored: string): boolean {
 export function isSafeAssetOrHttpUrl(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed) return true;
+  if (trimmed.startsWith('data:image/') || trimmed.startsWith('data:')) {
+    return true;
+  }
   if (trimmed.startsWith('/assets/') || trimmed.startsWith('/')) {
     return !trimmed.startsWith('//');
   }
   try {
     const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' || parsed.protocol === 'data:';
   } catch {
     return false;
   }

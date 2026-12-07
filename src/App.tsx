@@ -94,6 +94,8 @@ import {
   speakVoicePrompt,
 } from './components/VoiceSearchHologram';
 import { supabase, supabaseFetchStorefront, supabaseSignOut, supabaseUpdatePassword } from './lib/supabase';
+import { SignOutFlyawayModal } from './components/SignOutFlyawayModal';
+import { AdminWelcomeModal } from './components/AdminWelcomeModal';
 
 const DEFAULT_PRODUCTS: StoreProduct[] = ALL_PRODUCTS.map((p, idx) => ({
   id: p.id,
@@ -309,6 +311,10 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [pageLoading, setPageLoading] = useState(true);
   const [signInOpen, setSignInOpen] = useState(false);
+  const [signOutModalOpen, setSignOutModalOpen] = useState(false);
+  const [signOutUserName, setSignOutUserName] = useState('User');
+  const [adminWelcomeOpen, setAdminWelcomeOpen] = useState(false);
+  const [adminWelcomeName, setAdminWelcomeName] = useState('Admin');
   const [rewardModalOpen, setRewardModalOpen] = useState(false);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [recoveryPassword, setRecoveryPassword] = useState('');
@@ -379,6 +385,7 @@ export default function App() {
 
   useEffect(() => {
     fetchStorefront();
+
     fetch(`/api/cart/${encodeURIComponent(cartSessionKey)}`)
       .then((r) => (r.ok ? r.json() : { items: [] }))
       .then((data) => {
@@ -630,6 +637,7 @@ export default function App() {
       }
       return [...prev, { ...item, quantity }];
     });
+    triggerVoiceGreeting();
     if (openDrawer) {
       setCartOpen(true);
     } else {
@@ -788,6 +796,17 @@ export default function App() {
     greetingTimerRef.current = window.setTimeout(() => {
       setVoiceGreetingOpen(false);
       window.setTimeout(() => searchInputRef.current?.focus(), 80);
+    }, 1850);
+  };
+
+  const triggerVoiceGreeting = () => {
+    setVoiceGreetingOpen(true);
+    speakVoicePrompt('Hello sir, I can help you Karar Matab');
+    if (greetingTimerRef.current) {
+      window.clearTimeout(greetingTimerRef.current);
+    }
+    greetingTimerRef.current = window.setTimeout(() => {
+      setVoiceGreetingOpen(false);
     }, 1850);
   };
 
@@ -965,6 +984,7 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    const name = session?.name || 'User';
     if (session?.token) {
       fetch('/api/auth/logout', {
         method: 'POST',
@@ -974,7 +994,8 @@ export default function App() {
     supabaseSignOut().catch(() => {});
     setSession(null);
     setSavedAddresses([]);
-    showToast('Signed out');
+    setSignOutUserName(name);
+    setSignOutModalOpen(true);
   };
 
   const isSectionEnabled = (id: string) => {
@@ -1042,6 +1063,9 @@ export default function App() {
           settings={settings}
           onAdminAuthenticated={(u) => {
             setSession(u);
+            triggerVoiceGreeting();
+            setAdminWelcomeName(u.name || 'Admin');
+            setAdminWelcomeOpen(true);
             showToast('Admin dashboard unlocked');
           }}
           onRefreshStorefront={fetchStorefront}
@@ -2000,6 +2024,9 @@ export default function App() {
             settings={settings}
             onAdminAuthenticated={(u) => {
               setSession(u);
+              triggerVoiceGreeting();
+              setAdminWelcomeName(u.name || 'Admin');
+              setAdminWelcomeOpen(true);
               showToast('Admin dashboard unlocked');
             }}
             onRefreshStorefront={fetchStorefront}
@@ -3314,10 +3341,6 @@ export default function App() {
         <div className="relative mx-auto max-w-[1140px] overflow-hidden rounded-[26px] sm:rounded-[30px] bg-gradient-to-br from-[#034C17] via-[#023F13] to-[#01280B] text-white shadow-[0_24px_60px_rgba(2,63,19,0.26)] border border-[#0AA725]/25 px-5 sm:px-9 pt-5 pb-6">
           <FloatingBotanicalBackdrop variant="footer" />
 
-          {/* Top Animated KARAR MATAB Skywriting Banner */}
-          <div className="relative z-10">
-            <FooterSkywriting />
-          </div>
 
           <SectionReveal className="relative z-10 grid grid-cols-1 gap-8 lg:grid-cols-12 items-start">
             {/* Left Newsletter Drop Block (Matches Video's Left Card Section) */}
@@ -3706,12 +3729,14 @@ export default function App() {
         onLoginSuccess={(user) => {
           setSession(user);
           setSignInOpen(false);
+          triggerVoiceGreeting();
           showToast(`Signed in as ${user.name}`);
           if (user.role !== 'admin') {
             window.setTimeout(() => setRewardModalOpen(true), 220);
           }
         }}
         onLogout={() => {
+          const name = session?.name || 'User';
           if (session?.token) {
             fetch('/api/auth/logout', {
               method: 'POST',
@@ -3721,7 +3746,8 @@ export default function App() {
           supabaseSignOut().catch(() => {});
           setSession(null);
           setRewardModalOpen(false);
-          showToast('Signed out');
+          setSignOutUserName(name);
+          setSignOutModalOpen(true);
         }}
         onOpenDashboard={() => navigate({ type: session?.role === 'admin' ? 'admin' : 'account' })}
       />
@@ -3843,6 +3869,31 @@ export default function App() {
       <GlobalFlyToBagOverlay targetRef={headerCartBtnRef} />
       <OfflineIndicator />
       <KararMatabLiveChat />
+      <SignOutFlyawayModal
+        open={signOutModalOpen}
+        userName={signOutUserName}
+        onClose={() => setSignOutModalOpen(false)}
+        onSignInAgain={() => {
+          setSignOutModalOpen(false);
+          setSignInOpen(true);
+        }}
+      />
+      <AdminWelcomeModal
+        open={adminWelcomeOpen}
+        adminName={adminWelcomeName}
+        title={adminWelcomeName === 'Guest' ? 'Karar Matab Live Herbal Masterclass' : 'Karar Matab Admin Command & Live Masterclass'}
+        subtitle={adminWelcomeName === 'Guest' ? 'Explore 100% pure Unani remedies & wellness formulations' : `Welcome back, ${adminWelcomeName}. Your secure session is active.`}
+        actionLabel="Join now"
+        onClose={() => setAdminWelcomeOpen(false)}
+        onJoin={() => {
+          setAdminWelcomeOpen(false);
+          if (adminWelcomeName === 'Guest') {
+            openSmartSearch();
+          } else {
+            navigate({ type: 'admin' });
+          }
+        }}
+      />
       <VoiceGreetingHologram
         open={voiceGreetingOpen}
         onClose={() => {

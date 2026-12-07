@@ -731,6 +731,51 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </motion.div>
                       </div>
 
+                      {/* Interactive Admin Live Session Widget (matching requested lesson card style) */}
+                      <motion.div
+                        initial={{ opacity: 0, y: 14 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.38, delay: 0.25, ease: [0.22, 1, 0.36, 1] }}
+                        className="rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-5 shadow-sm"
+                      >
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 px-3 py-0.5 text-[11px] font-bold text-[#024414] dark:text-[#86EFAC]">
+                              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                              Live now
+                            </span>
+                            <h4 className="mt-2 text-base font-extrabold text-[#142314] dark:text-white">
+                              Unani Herbal Quality Control Masterclass
+                            </h4>
+                            <p className="text-xs text-gray-500 dark:text-gray-400">
+                              Formulation review, batch testing & potency standards
+                            </p>
+                          </div>
+                          <div className="text-right">
+                            <span className="text-xs font-bold text-gray-400 dark:text-gray-500">10:30 · 45 min</span>
+                          </div>
+                        </div>
+                        <div className="mt-4 flex items-center justify-between border-t border-gray-100 dark:border-[#1E3522] pt-3">
+                          <div className="flex items-center gap-2">
+                            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#024414] text-xs font-bold text-white">
+                              HK
+                            </div>
+                            <div>
+                              <p className="text-xs font-bold text-[#142314] dark:text-white">Hakim Karar</p>
+                              <p className="text-[10px] text-gray-500">Head Herbalist</p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => alert('Launching Karar Matab Admin Live Consultation Stream...')}
+                            className="inline-flex items-center gap-2 rounded-xl bg-[#024414] dark:bg-[#0AA725] px-4 py-2 text-xs font-bold text-white shadow-md hover:bg-[#033010] transition-colors"
+                          >
+                            <span>Join session</span>
+                            <span className="text-sm">→</span>
+                          </button>
+                        </div>
+                      </motion.div>
+
                       {/* Animated Revenue / Cash Flow Chart */}
                       <motion.div
                         initial={{ opacity: 0, y: 14 }}

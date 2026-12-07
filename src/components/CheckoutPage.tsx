@@ -27,6 +27,7 @@ import {
 import { formatCurrency } from '../i18n/translations';
 import { ThermalReceiptPrinter } from './ThermalReceiptPrinter';
 import { PaymentMethodModal, PaymentMethodId } from './PaymentMethodModal';
+import { PaymentCardBrandBadge } from './PaymentBrandIcons';
 import { PeelCodeSticker } from './PeelCodeSticker';
 
 interface CheckoutPageProps {
@@ -836,17 +837,23 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                               }`}
                             >
                               <div className="flex items-center gap-3 min-w-0">
-                                <span
-                                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors ${
-                                    active
-                                      ? 'bg-[#024414] text-[#FACC15]'
-                                      : 'bg-[#EFF6EF] text-[#024414]'
-                                  }`}
-                                >
-                                  {opt.icon === 'phone' && <Smartphone className="h-4 w-4" />}
-                                  {opt.icon === 'bank' && <Banknote className="h-4 w-4" />}
-                                  {opt.icon === 'card' && <CreditCard className="h-4 w-4" />}
-                                </span>
+                                {opt.id === 'jazzcash' || opt.id === 'easypaisa' || opt.id === 'ibft' || opt.id === 'card' ? (
+                                  <PaymentCardBrandBadge
+                                    method={opt.id}
+                                    className="h-9 w-9 shrink-0 rounded-xl"
+                                  />
+                                ) : (
+                                  <span
+                                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                                      active
+                                        ? 'bg-[#024414] text-[#FACC15]'
+                                        : 'bg-[#EFF6EF] text-[#024414]'
+                                    }`}
+                                  >
+                                    {opt.icon === 'bank' && <Banknote className="h-4 w-4" />}
+                                    {opt.icon === 'card' && <CreditCard className="h-4 w-4" />}
+                                  </span>
+                                )}
                                 <div className="min-w-0">
                                   <p className="text-sm font-extrabold text-[#024414] leading-tight">
                                     {opt.title}
@@ -881,15 +888,10 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                           }`}
                         >
                           <div className="flex items-center gap-3">
-                            <span
-                              className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
-                                paymentMethod === 'cod'
-                                  ? 'bg-[#024414] text-[#FACC15]'
-                                  : 'bg-[#EFF6EF] text-[#024414]'
-                              }`}
-                            >
-                              <Truck className="h-4 w-4" />
-                            </span>
+                            <PaymentCardBrandBadge
+                              method="cod"
+                              className="h-8 w-8 shrink-0 rounded-xl p-1"
+                            />
                             <div>
                               <p className="text-xs font-extrabold text-[#024414]">
                                 Cash on Delivery (COD)
@@ -980,10 +982,22 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                               })}
                             </div>
 
+                            {(paymentMethod === 'jazzcash' || paymentMethod === 'easypaisa' || paymentMethod === 'card' || paymentMethod === 'cod') && (
+                              <PaymentCardBrandBadge
+                                method={paymentMethod}
+                                className="h-9 w-9 shrink-0"
+                              />
+                            )}
                             {paymentMethod === 'ibft' && (
-                              <span className="text-xs font-bold text-[#D9B65B]">
-                                Meezan Bank Ltd
-                              </span>
+                              <div className="flex items-center gap-2">
+                                <PaymentCardBrandBadge
+                                  method="ibft"
+                                  className="h-8 w-8 shrink-0"
+                                />
+                                <span className="text-xs font-bold text-[#D9B65B]">
+                                  Meezan Bank Ltd
+                                </span>
+                              </div>
                             )}
                           </div>
 

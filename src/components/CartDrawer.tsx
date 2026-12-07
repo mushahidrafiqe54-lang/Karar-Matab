@@ -32,6 +32,7 @@ import { formatCurrency } from '../i18n/translations';
 import { ThermalReceiptPrinter } from './ThermalReceiptPrinter';
 import { PeelCodeSticker } from './PeelCodeSticker';
 import { PaymentMethodId } from './PaymentMethodModal';
+import { PaymentCardBrandBadge } from './PaymentBrandIcons';
 
 export interface CartEntry {
   id: string;
@@ -1369,9 +1370,15 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                                     </span>
                                   </div>
 
-                                  <div className="relative z-10 flex items-center gap-2">
-                                    <div className="h-6 w-8 rounded-md border border-white/35 bg-gradient-to-br from-white/30 to-white/10 shadow-inner" />
-                                    <Wifi className="h-4 w-4 rotate-90 text-white/80" />
+                                  <div className="relative z-10 flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2">
+                                      <div className="h-6 w-8 rounded-md border border-white/35 bg-gradient-to-br from-white/30 to-white/10 shadow-inner" />
+                                      <Wifi className="h-4 w-4 rotate-90 text-white/80" />
+                                    </div>
+                                    <PaymentCardBrandBadge
+                                      method={activeCard.id}
+                                      className="h-11 w-11 shrink-0"
+                                    />
                                   </div>
 
                                   <div className="relative z-10 flex items-end justify-between gap-2">
@@ -1410,9 +1417,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                                     }`}
                                   >
                                     <div className="flex items-center gap-2.5 min-w-0">
-                                      <span
-                                        className="h-5 w-7 shrink-0 rounded border border-white/25 shadow-2xs"
-                                        style={{ background: cardOpt.swatchGradient }}
+                                      <PaymentCardBrandBadge
+                                        method={cardOpt.id}
+                                        className={cardOpt.id === 'ibft' ? 'h-6 w-6 shrink-0 mx-0.5' : 'h-6 w-7 shrink-0 rounded-md p-0.5'}
                                       />
                                       <div className="min-w-0">
                                         <p className="truncate text-xs font-bold text-white leading-tight">
