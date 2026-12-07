@@ -22,6 +22,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { AdminLoginScreen } from './AdminLoginScreen';
+import { AdminOrdersTable } from './AdminOrdersTable';
 import {
   StoreProduct,
   HomepageSectionConfig,
@@ -151,6 +152,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [settingsDraft, setSettingsDraft] = useState<StoreSettings>(settings);
   const [newCoupon, setNewCoupon] = useState({ code: '', type: 'percent' as 'percent' | 'flat' | 'freeship', value: 15 });
   const [saveBanner, setSaveBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [liveSessionOpen, setLiveSessionOpen] = useState(false);
+  const [qcChecks, setQcChecks] = useState<Record<string, boolean>>({
+    moisture: true,
+    potency: true,
+    seal: false,
+  });
+  const [sessionNotes, setSessionNotes] = useState('');
 
   useEffect(() => {
     setSectionDrafts(sections);
@@ -767,8 +775,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </div>
                           <button
                             type="button"
-                            onClick={() => alert('Launching Karar Matab Admin Live Consultation Stream...')}
-                            className="inline-flex items-center gap-2 rounded-xl bg-[#024414] dark:bg-[#0AA725] px-4 py-2 text-xs font-bold text-white shadow-md hover:bg-[#033010] transition-colors"
+                            onClick={() => setLiveSessionOpen(true)}
+                            className="inline-flex items-center gap-2 rounded-xl bg-[#024414] dark:bg-[#0AA725] px-4 py-2 text-xs font-bold text-white shadow-md hover:bg-[#033010] active:scale-[0.98] transition-all cursor-pointer"
                           >
                             <span>Join session</span>
                             <span className="text-sm">→</span>
@@ -1328,64 +1336,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                 )}
 
-                {orders.map((ord) => {
-                  const isUpdating = updatingOrderId === ord.trackingId;
-                  const targetConfirmStep = ord.statusStep === 1 ? 0 : ord.statusStep;
-                  return (
-                    <div
-                      key={ord.trackingId}
-                      className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-4"
-                    >
-                      <div className="space-y-1">
-                        <p className="text-sm font-extrabold text-[#024414] dark:text-[#FACC15] tabular-nums">
-                          {ord.trackingId} — {ord.customerName}
-                        </p>
-                        <p className="text-xs text-gray-500">
-                          {ord.phone} · {ord.email || 'No email provided'} · {ord.address} · {ord.paymentMethod?.toUpperCase()}
-                        </p>
-                        {Array.isArray(ord.items) && ord.items.length > 0 && (
-                          <p className="text-[11px] text-gray-600 dark:text-gray-400">
-                            Items:{' '}
-                            {ord.items
-                              .map((it) => `${it.title} x${it.quantity || 1}`)
-                              .join(', ')}
-                          </p>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2.5">
-                        <span className="text-sm font-extrabold text-[#142314] dark:text-white tabular-nums">
-                          {formatCurrency(ord.total, settings.currency)}
-                        </span>
-                        <select
-                          value={ord.statusStep}
-                          disabled={isUpdating}
-                          onChange={(e) =>
-                            handleUpdateOrderStatus(ord.trackingId, Number(e.target.value))
-                          }
-                          className="rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-1.5 text-xs font-bold disabled:opacity-60"
-                        >
-                          <option value={0}>Order Confirmed</option>
-                          <option value={1}>Herbal Lab Packed</option>
-                          <option value={2}>In Transit</option>
-                          <option value={3}>Delivered</option>
-                        </select>
-                        <button
-                          type="button"
-                          disabled={isUpdating}
-                          onClick={() => handleUpdateOrderStatus(ord.trackingId, targetConfirmStep)}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#024414] px-3 py-1.5 text-xs font-extrabold text-white hover:bg-[#035c1c] disabled:opacity-60"
-                        >
-                          {isUpdating ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <Mail className="h-3.5 w-3.5" />
-                          )}
-                          {ord.statusStep === 1 ? 'Confirm & Email' : 'Email Update'}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
+                <AdminOrdersTable
+                  orders={orders}
+                  currency={settings.currency}
+                  updatingOrderId={updatingOrderId}
+                  onUpdateStatus={handleUpdateOrderStatus}
+                  onReload={loadAdminOverview}
+                />
               </div>
             )}
 
@@ -1637,6 +1594,119 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
           </div>
         </motion.div>
+      )}
+
+      {/* Interactive Admin Live Masterclass & QC Session Modal */}
+      {liveSessionOpen && (
+        <div
+          className="fixed inset-0 z-[9998] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          onClick={() => setLiveSessionOpen(false)}
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.94, y: 16 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.94, y: 12 }}
+            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl border border-emerald-500/30 bg-white dark:bg-[#0B160D] p-6 shadow-[0_24px_80px_rgba(2,68,20,0.45)]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 dark:bg-emerald-950/70 px-3 py-1 text-[11px] font-bold text-[#024414] dark:text-[#86EFAC]">
+                <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                Live Session Active
+              </span>
+              <span className="text-xs font-bold text-gray-400">10:30 · 45 min</span>
+            </div>
+
+            <h3 className="mt-3 text-lg font-extrabold text-[#142314] dark:text-white">
+              Unani Herbal Quality Control Masterclass
+            </h3>
+            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              Hosted by Hakim Karar · Real-time batch testing &amp; purity verification
+            </p>
+
+            {/* Interactive Batch Quality Checklist */}
+            <div className="mt-4 space-y-2 rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-[#F8FBF8] dark:bg-[#101E13] p-3.5">
+              <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#024414] dark:text-[#86EFAC]">
+                Live Batch Checklist
+              </p>
+              {[
+                { id: 'moisture', label: 'Moisture & Pure Botanical Screening' },
+                { id: 'potency', label: 'Herbal Potency & Weight Assay' },
+                { id: 'seal', label: 'Tamper-Proof Glass Jar Inspection' },
+              ].map((item) => (
+                <label
+                  key={item.id}
+                  className="flex cursor-pointer items-center gap-2.5 text-xs font-semibold text-[#142314] dark:text-gray-200 select-none"
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(qcChecks[item.id])}
+                    onChange={() =>
+                      setQcChecks((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
+                    }
+                    className="h-4 w-4 rounded accent-[#024414]"
+                  />
+                  <span className={qcChecks[item.id] ? 'line-through opacity-70' : ''}>
+                    {item.label}
+                  </span>
+                </label>
+              ))}
+            </div>
+
+            {/* Quick Consultation / Lab Notes */}
+            <div className="mt-4">
+              <label className="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-1">
+                Batch Session Notes
+              </label>
+              <textarea
+                rows={2}
+                value={sessionNotes}
+                onChange={(e) => setSessionNotes(e.target.value)}
+                placeholder="Record Unani batch purity or potency remarks..."
+                className="w-full rounded-xl border border-gray-200 dark:border-[#2B4B30] bg-white dark:bg-[#101E13] px-3 py-2 text-xs text-[#142314] dark:text-white focus:border-[#0AA725] focus:outline-none"
+              />
+            </div>
+
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLiveSessionOpen(false);
+                    setTab('products');
+                  }}
+                  className="rounded-xl border border-gray-200 dark:border-[#2B4B30] px-3 py-2 text-xs font-bold text-[#142314] dark:text-white hover:bg-gray-50 dark:hover:bg-[#16291A] cursor-pointer"
+                >
+                  Inspect Catalog
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLiveSessionOpen(false);
+                    setTab('orders');
+                  }}
+                  className="rounded-xl border border-gray-200 dark:border-[#2B4B30] px-3 py-2 text-xs font-bold text-[#142314] dark:text-white hover:bg-gray-50 dark:hover:bg-[#16291A] cursor-pointer"
+                >
+                  View Orders
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setLiveSessionOpen(false);
+                  setSaveBanner({
+                    type: 'success',
+                    text: 'Quality Control session log updated!',
+                  });
+                }}
+                className="rounded-xl bg-[#024414] dark:bg-[#0AA725] px-4 py-2 text-xs font-extrabold text-white shadow hover:bg-[#033010] cursor-pointer"
+              >
+                Save &amp; Close
+              </button>
+            </div>
+          </motion.div>
+        </div>
       )}
     </AnimatePresence>
   );
