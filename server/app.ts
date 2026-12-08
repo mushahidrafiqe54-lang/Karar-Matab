@@ -1,8 +1,11 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import nodemailer from 'nodemailer';
-import { GoogleGenAI, Type } from '@google/genai';
+import { Resend } from 'resend';
+import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import {
   db,
   seedDatabaseIfEmpty,
@@ -80,7 +83,7 @@ app.use((req, res, next) => {
       // fall through to express.json
     }
   }
-  express.json({ limit: '4mb' })(req, res, next);
+  express.json({ limit: '30mb' })(req, res, next);
 });
 
 interface AuthUser {
@@ -561,15 +564,56 @@ function buildOrderEmailPayload(order: Record<string, any>, statusStep: number) 
   return { toEmail, subject, text, html, emailDraft };
 }
 
+const UNVERIFIED_CONSUMER_EMAIL_DOMAINS = new Set([
+  'email.com',
+  'gmail.com',
+  'yahoo.com',
+  'hotmail.com',
+  'outlook.com',
+  'live.com',
+  'icloud.com',
+  'aol.com',
+  'mail.com',
+]);
+
+function extractEmailDomain(addr: string): string {
+  const match = addr.match(/@([^>\s]+)/);
+  return match ? match[1].toLowerCase() : '';
+}
+
+function getEmailProviderStatus() {
+  const resendConfigured = Boolean(process.env.RESEND_API_KEY?.trim());
+  const rawEmailFrom = process.env.EMAIL_FROM?.trim() || '';
+  const fromDomain = extractEmailDomain(rawEmailFrom);
+  const hasVerifiedDomainFrom = Boolean(
+    rawEmailFrom && fromDomain && !UNVERIFIED_CONSUMER_EMAIL_DOMAINS.has(fromDomain)
+  );
+  const smtpUser = process.env.SMTP_USER?.trim() || '';
+  const smtpPass = process.env.SMTP_PASS?.trim() || '';
+  const smtpConfigured = Boolean(smtpUser && smtpPass);
+  const canSendToAnyRecipient = (resendConfigured && hasVerifiedDomainFrom) || smtpConfigured;
+
+  return {
+    resendConfigured,
+    hasVerifiedDomainFrom,
+    emailFromDomain: hasVerifiedDomainFrom ? fromDomain : null,
+    smtpConfigured,
+    canSendToAnyRecipient,
+    sandboxOnly: resendConfigured && !hasVerifiedDomainFrom && !smtpConfigured,
+  };
+}
+
 async function sendRawEmail(params: {
   to: string[];
   replyTo?: string;
   subject: string;
   text: string;
   html: string;
+  idempotencyKey?: string;
 }): Promise<{
   sent: boolean;
   provider?: string;
+  emailId?: string;
   error?: string;
 }> {
   const validRecipients = params.to.map((e) => e.trim()).filter(isValidEmailAddress);
@@ -578,23 +622,10 @@ async function sendRawEmail(params: {
   }
 
   const rawEmailFrom = process.env.EMAIL_FROM?.trim() || '';
-  const extractDomain = (addr: string): string => {
-    const match = addr.match(/@([^>\s]+)/);
-    return match ? match[1].toLowerCase() : '';
-  };
-  const UNVERIFIED_CONSUMER_DOMAINS = new Set([
-    'email.com',
-    'gmail.com',
-    'yahoo.com',
-    'hotmail.com',
-    'outlook.com',
-    'live.com',
-    'icloud.com',
-    'aol.com',
-    'mail.com',
-  ]);
-  const fromDomain = extractDomain(rawEmailFrom);
-  const canUseCustomResendFrom = Boolean(rawEmailFrom && fromDomain && !UNVERIFIED_CONSUMER_DOMAINS.has(fromDomain));
+  const fromDomain = extractEmailDomain(rawEmailFrom);
+  const canUseCustomResendFrom = Boolean(
+    rawEmailFrom && fromDomain && !UNVERIFIED_CONSUMER_EMAIL_DOMAINS.has(fromDomain)
+  );
   const resendFromCandidates = canUseCustomResendFrom
     ? [rawEmailFrom, 'Karar Matab <onboarding@resend.dev>']
     : ['Karar Matab <onboarding@resend.dev>'];
@@ -603,39 +634,47 @@ async function sendRawEmail(params: {
   const resendApiKey = process.env.RESEND_API_KEY?.trim();
 
   if (resendApiKey) {
-    for (const resendFrom of resendFromCandidates) {
+    const resend = new Resend(resendApiKey);
+    for (let idx = 0; idx < resendFromCandidates.length; idx++) {
+      const resendFrom = resendFromCandidates[idx];
+      const attemptKey = params.idempotencyKey
+        ? `${params.idempotencyKey}${idx > 0 ? `-fallback-${idx}` : ''}`
+        : undefined;
       try {
-        const resp = await fetch('https://api.resend.com/emails', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${resendApiKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
+        const { data, error } = await resend.emails.send(
+          {
             from: resendFrom,
-            reply_to: params.replyTo || 'abdullahwev6@gmail.com',
+            replyTo: params.replyTo || 'abdullahwev6@gmail.com',
             to: validRecipients,
             subject: params.subject,
             html: params.html,
             text: params.text,
-          }),
-        });
-        if (resp.ok) {
-          return { sent: true, provider: 'resend' };
+          },
+          attemptKey ? { idempotencyKey: attemptKey } : undefined
+        );
+
+        if (!error && data?.id) {
+          console.log('[Resend email sent]', {
+            id: data.id,
+            to: validRecipients,
+            from: resendFrom,
+          });
+          return { sent: true, provider: 'resend', emailId: data.id };
         }
-        const errBody = await resp.json().catch(() => ({}));
-        const msg =
-          (errBody as { message?: string; error?: string }).message ||
-          (errBody as { error?: string }).error ||
-          `Resend returned ${resp.status}`;
-        if (msg.toLowerCase().includes('domain is not verified') && resendFrom !== 'Karar Matab <onboarding@resend.dev>') {
+
+        const msg = error?.message || 'Resend rejected the email request.';
+        if (
+          msg.toLowerCase().includes('domain is not verified') &&
+          resendFrom !== 'Karar Matab <onboarding@resend.dev>'
+        ) {
+          providerErrors.push(`Resend domain ${fromDomain} is not verified yet.`);
           continue;
         }
         if (msg.toLowerCase().includes('only send testing emails')) {
           const matchEmail = msg.match(/\(([^)\s]+@[^)\s]+)\)/);
           const ownerEmail = matchEmail?.[1]?.trim() || 'the Resend account owner';
           providerErrors.push(
-            `Resend sandbox only sends to ${ownerEmail} until a custom domain is verified at resend.com/domains.`
+            `Resend test sender (onboarding@resend.dev) can only deliver to ${ownerEmail}. To send to any email address, verify a custom domain at resend.com/domains and set EMAIL_FROM in Settings > Secrets, OR add Gmail SMTP_USER + SMTP_PASS (16-char Google App Password).`
           );
           break;
         }
@@ -667,13 +706,13 @@ async function sendRawEmail(params: {
         },
       });
       const smtpFrom =
-        rawEmailFrom && extractDomain(rawEmailFrom) === extractDomain(smtpUser)
+        rawEmailFrom && extractEmailDomain(rawEmailFrom) === extractEmailDomain(smtpUser)
           ? rawEmailFrom.includes('<')
             ? rawEmailFrom
             : `"Karar Matab" <${rawEmailFrom}>`
           : `"Karar Matab" <${smtpUser}>`;
 
-      await transporter.sendMail({
+      const info = await transporter.sendMail({
         from: smtpFrom,
         replyTo: params.replyTo || 'abdullahwev6@gmail.com',
         to: validRecipients.join(', '),
@@ -681,7 +720,11 @@ async function sendRawEmail(params: {
         text: params.text,
         html: params.html,
       });
-      return { sent: true, provider: 'smtp' };
+      console.log('[SMTP email sent]', {
+        messageId: info.messageId,
+        to: validRecipients,
+      });
+      return { sent: true, provider: 'smtp', emailId: info.messageId };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'SMTP delivery failed';
       if (msg.includes('535') || msg.toLowerCase().includes('username and password not accepted')) {
@@ -695,8 +738,11 @@ async function sendRawEmail(params: {
   }
 
   return {
-    sent: true,
-    provider: 'direct',
+    sent: false,
+    provider: 'unconfigured',
+    error:
+      providerErrors.join(' | ') ||
+      'No server email service is configured yet. Add RESEND_API_KEY + verified domain EMAIL_FROM (or Gmail SMTP_USER + 16-char App Password SMTP_PASS) in Settings > Secrets to email any recipient.',
   };
 }
 
@@ -706,6 +752,7 @@ async function sendCustomerOrderEmail(
 ): Promise<{
   sent: boolean;
   provider?: string;
+  emailId?: string;
   error?: string;
   emailDraft: OrderEmailDraft | null;
 }> {
@@ -718,16 +765,23 @@ async function sendCustomerOrderEmail(
     };
   }
 
+  const orderTracking = String(order.tracking_id || order.trackingId || 'order').trim().toUpperCase();
   const delivery = await sendRawEmail({
     to: [toEmail],
     replyTo: 'abdullahwev6@gmail.com',
     subject,
     text,
     html,
+    idempotencyKey: `karar-order-${orderTracking}-step-${statusStep}`,
   });
 
   if (delivery.sent) {
-    return { sent: true, provider: delivery.provider, emailDraft };
+    return {
+      sent: true,
+      provider: delivery.provider,
+      emailId: delivery.emailId,
+      emailDraft,
+    };
   }
 
   return {
@@ -1480,6 +1534,45 @@ router.post('/auth/admin-reset', (req, res) => {
   res.json({ ok: true, message: 'Admin password updated! You can now sign in with your new password.' });
 });
 
+async function getSerializedVideos(productTitleById: Map<string, string>) {
+  const localRows = db.prepare('SELECT * FROM videos').all() as Array<{
+    id: string;
+    title: string;
+    caption: string;
+    video_url: string;
+    thumbnail_url: string;
+    product_id: string;
+    created_at: string;
+  }>;
+
+  let merged = [...localRows];
+  try {
+    const { data, error } = await supabaseServer
+      .from('store_videos')
+      .select('id, title, caption, video_url, thumbnail_url, product_id, created_at')
+      .order('created_at', { ascending: false });
+    if (!error && Array.isArray(data) && data.length > 0) {
+      const byId = new Map<string, any>();
+      for (const row of localRows) byId.set(String(row.id), row);
+      for (const row of data) byId.set(String(row.id), row);
+      merged = Array.from(byId.values());
+    }
+  } catch {
+    // store_videos table optional in Supabase; local store handles cleanly
+  }
+
+  return merged.map((v) => ({
+    id: String(v.id),
+    title: String(v.title),
+    caption: v.caption ? String(v.caption) : undefined,
+    videoUrl: String(v.video_url),
+    thumbnailUrl: v.thumbnail_url ? String(v.thumbnail_url) : undefined,
+    productId: v.product_id ? String(v.product_id) : undefined,
+    productTitle: v.product_id ? productTitleById.get(String(v.product_id)) || undefined : undefined,
+    createdAt: String(v.created_at || ''),
+  }));
+}
+
 // ---------- PUBLIC STOREFRONT ROUTES (LIVE SUPABASE READS) ----------
 router.get('/storefront', async (_req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
@@ -1551,7 +1644,9 @@ router.get('/storefront', async (_req, res) => {
         createdAt: String(r.created_at),
       }));
 
-      return res.json({ products, sections, settings, coupons, reviews });
+      const videos = await getSerializedVideos(productTitleById);
+
+      return res.json({ products, sections, settings, coupons, reviews, videos });
     }
   } catch (err) {
     console.warn('[Supabase /storefront fallback to local cache]', err);
@@ -1610,6 +1705,7 @@ router.get('/storefront', async (_req, res) => {
       verified: Boolean(r.verified),
       createdAt: r.created_at,
     })),
+    videos: await getSerializedVideos(new Map(products.map((p) => [p.id, p.title]))),
   });
 });
 
@@ -1866,6 +1962,30 @@ router.post('/orders', async (req, res) => {
     }
   }
 
+  let emailResult: Awaited<ReturnType<typeof sendCustomerOrderEmail>> = {
+    sent: false,
+    error: undefined,
+    emailDraft: null,
+  };
+  if (isValidEmailAddress(email)) {
+    emailResult = await sendCustomerOrderEmail(
+      {
+        tracking_id: trackingId,
+        customer_name: customerName,
+        email,
+        phone,
+        shipping_address: shippingAddress,
+        payment_method: paymentMethod,
+        subtotal,
+        shipping_fee: shippingFee,
+        discount_amount: discountAmount,
+        total,
+        items_json: items,
+      },
+      1
+    );
+  }
+
   res.status(201).json({
     trackingId,
     customerName,
@@ -1882,6 +2002,11 @@ router.post('/orders', async (req, res) => {
     items,
     createdAt,
     statusStep: 1,
+    emailSent: emailResult.sent,
+    emailProvider: emailResult.provider || null,
+    emailId: emailResult.emailId || null,
+    emailError: emailResult.error || null,
+    emailDraft: emailResult.emailDraft,
   });
 });
 
@@ -2930,6 +3055,198 @@ router.delete('/admin/coupons/:code', requireAdmin, async (req: AuthenticatedReq
   res.json({ ok: true });
 });
 
+// ---------- ADMIN-ONLY VIDEO SHOWCASE ROUTES ----------
+router.get('/admin/videos', requireAdmin, async (_req: AuthenticatedRequest, res) => {
+  const productRows = db.prepare('SELECT id, title FROM products').all() as Array<{ id: string; title: string }>;
+  const productTitleById = new Map(productRows.map((p) => [p.id, p.title]));
+  const videos = await getSerializedVideos(productTitleById);
+  res.json({ videos });
+});
+
+router.post('/admin/videos', requireAdmin, async (req: AuthenticatedRequest, res) => {
+  const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+  const caption = typeof req.body?.caption === 'string' ? req.body.caption.trim() : '';
+  let videoUrl = typeof req.body?.videoUrl === 'string' ? req.body.videoUrl.trim() : '';
+  const thumbnailUrl = typeof req.body?.thumbnailUrl === 'string' ? req.body.thumbnailUrl.trim() : '';
+  const productId = typeof req.body?.productId === 'string' ? req.body.productId.trim() : '';
+
+  if (!title) {
+    return res.status(400).json({ error: 'Video title is required.' });
+  }
+  if (!videoUrl) {
+    return res.status(400).json({ error: 'Please provide a video URL or upload a video file.' });
+  }
+  if (!isSafeAssetOrHttpUrl(videoUrl) || (thumbnailUrl && !isSafeAssetOrHttpUrl(thumbnailUrl))) {
+    return res.status(400).json({ error: 'Invalid video or thumbnail URL.' });
+  }
+
+  const videoId = `vid-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+
+  // If uploaded as base64 data:video/..., try saving as a static file under public/assets/uploads for fast streaming
+  const dataVideoMatch = videoUrl.match(/^data:video\/([a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (dataVideoMatch) {
+    const rawSubtype = dataVideoMatch[1].toLowerCase();
+    const ext =
+      rawSubtype === 'quicktime'
+        ? 'mov'
+        : rawSubtype.includes('mp4')
+        ? 'mp4'
+        : rawSubtype.includes('webm')
+        ? 'webm'
+        : 'mp4';
+    const b64 = dataVideoMatch[2];
+    try {
+      const uploadsDir = path.resolve(process.cwd(), 'public', 'assets', 'uploads');
+      if (!fs.existsSync(uploadsDir)) {
+        fs.mkdirSync(uploadsDir, { recursive: true });
+      }
+      const filename = `${videoId}.${ext}`;
+      fs.writeFileSync(path.join(uploadsDir, filename), Buffer.from(b64, 'base64'));
+      videoUrl = `/assets/uploads/${filename}`;
+    } catch {
+      // Fallback: keep data:video/... URI if filesystem is read-only
+    }
+  }
+
+  const createdAt = new Date().toISOString();
+  db.prepare(
+    'INSERT INTO videos (id, title, caption, video_url, thumbnail_url, product_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).run(videoId, title, caption, videoUrl, thumbnailUrl, productId, createdAt);
+
+  // Best-effort sync to Supabase if store_videos table is provisioned
+  try {
+    const { client: supa, hasAuthContext } = await getActiveSupabaseForUser(req.user);
+    if (hasAuthContext) {
+      await supa.from('store_videos').upsert({
+        id: videoId,
+        title,
+        caption,
+        video_url: videoUrl,
+        thumbnail_url: thumbnailUrl,
+        product_id: productId,
+        created_at: createdAt,
+      });
+    }
+  } catch {
+    // store_videos table optional
+  }
+
+  const prod = productId
+    ? (db.prepare('SELECT title FROM products WHERE id = ?').get(productId) as { title?: string } | undefined)
+    : undefined;
+
+  res.status(201).json({
+    id: videoId,
+    title,
+    caption: caption || undefined,
+    videoUrl,
+    thumbnailUrl: thumbnailUrl || undefined,
+    productId: productId || undefined,
+    productTitle: prod?.title || undefined,
+    createdAt,
+  });
+});
+
+router.delete('/admin/videos/:id', requireAdmin, async (req: AuthenticatedRequest, res) => {
+  const id = String(req.params.id || '').trim();
+  if (!id) {
+    return res.status(400).json({ error: 'Video ID is required.' });
+  }
+
+  const existing = db.prepare('SELECT * FROM videos WHERE id = ?').get(id) as
+    | { id: string; video_url?: string }
+    | undefined;
+
+  if (existing?.video_url && existing.video_url.startsWith('/assets/uploads/')) {
+    try {
+      const filePath = path.resolve(process.cwd(), 'public', existing.video_url.replace(/^\/+/, ''));
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+      }
+    } catch {
+      // ignore unlink errors
+    }
+  }
+
+  db.prepare('DELETE FROM videos WHERE id = ?').run(id);
+
+  try {
+    const { client: supa, hasAuthContext } = await getActiveSupabaseForUser(req.user);
+    if (hasAuthContext) {
+      await supa.from('store_videos').delete().eq('id', id);
+    }
+  } catch {
+    // ignore if table not present
+  }
+
+  res.json({ ok: true });
+});
+
+// ---------- ADMIN EMAIL DIAGNOSTICS & TEST SEND ROUTES ----------
+router.get('/admin/email-status', requireAdmin, (_req: AuthenticatedRequest, res) => {
+  res.json(getEmailProviderStatus());
+});
+
+router.post('/admin/test-email', requireAdmin, async (req: AuthenticatedRequest, res) => {
+  const to = typeof req.body?.to === 'string' ? req.body.to.trim() : '';
+  if (!isValidEmailAddress(to)) {
+    return res.status(400).json({ error: 'Please enter a valid recipient email address.' });
+  }
+
+  const subject = 'Karar Matab — Email Delivery Test';
+  const text = [
+    'Assalam-o-Alaikum,',
+    '',
+    'This is a live email delivery test from Karar Matab.',
+    `Recipient: ${to}`,
+    `Sent at: ${new Date().toISOString()}`,
+    '',
+    'If you received this message, your automated email delivery is active.',
+  ].join('\n');
+
+  const html = `
+  <div style="font-family:Inter,Arial,sans-serif;background:#f5f8f5;padding:24px 12px;color:#142314;">
+    <div style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #d7e5d9;border-radius:16px;overflow:hidden;">
+      <div style="background:#024414;padding:18px 22px;color:#ffffff;">
+        <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#FACC15;font-weight:800;">Karar Matab</div>
+        <h2 style="margin:6px 0 0;font-size:19px;">Email Delivery Verified</h2>
+      </div>
+      <div style="padding:20px 22px;font-size:14px;line-height:1.6;">
+        <p style="margin:0 0 10px;">Assalam-o-Alaikum,</p>
+        <p style="margin:0 0 12px;">Your Karar Matab store successfully delivered this test email to <strong>${escapeHtml(to)}</strong>.</p>
+        <div style="background:#f6fcf5;border:1px solid #cbe7c8;border-radius:10px;padding:10px 14px;font-size:12px;color:#024414;">
+          Sent at ${escapeHtml(new Date().toUTCString())}
+        </div>
+      </div>
+    </div>
+  </div>`;
+
+  const delivery = await sendRawEmail({
+    to: [to],
+    replyTo: 'abdullahwev6@gmail.com',
+    subject,
+    text,
+    html,
+  });
+
+  if (!delivery.sent) {
+    return res.status(422).json({
+      sent: false,
+      provider: delivery.provider || 'unconfigured',
+      error: delivery.error || 'Could not send test email.',
+      status: getEmailProviderStatus(),
+    });
+  }
+
+  return res.json({
+    sent: true,
+    to,
+    provider: delivery.provider || 'resend',
+    emailId: delivery.emailId || null,
+    status: getEmailProviderStatus(),
+  });
+});
+
 // ---------- GEMINI AI ROUTES (SERVER-SIDE ONLY) ----------
 router.post('/ai/search', async (req, res) => {
   const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
@@ -3048,6 +3365,108 @@ router.post('/ai/recommend', async (req, res) => {
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'AI recommendation failed.';
     res.status(502).json({ error: message });
+  }
+});
+
+router.post('/ai/chat', async (req, res) => {
+  const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+  if (!message) {
+    return res.status(400).json({ error: 'Please enter a message.' });
+  }
+
+  const ai = getGeminiClient();
+  if (!ai) {
+    return res.status(503).json({
+      error: 'AI Assistant needs GEMINI_API_KEY configured in Settings > Secrets.',
+    });
+  }
+
+  const rawHistory: unknown[] = Array.isArray(req.body?.history) ? req.body.history : [];
+  const history = rawHistory
+    .slice(-12)
+    .filter(
+      (item): item is { sender: 'user' | 'bot'; text: string } =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        ((item as { sender?: unknown }).sender === 'user' ||
+          (item as { sender?: unknown }).sender === 'bot') &&
+        typeof (item as { text?: unknown }).text === 'string' &&
+        Boolean((item as { text: string }).text.trim())
+    )
+    .map((item: { sender: 'user' | 'bot'; text: string }) => ({
+      role: item.sender === 'user' ? ('user' as const) : ('model' as const),
+      parts: [{ text: item.text.trim() }],
+    }));
+
+  const { data: supaRows } = await supabaseServer
+    .from('products')
+    .select('id, title, category, subcategory, brand, price, short_description, description, ingredients, stock');
+
+  const catalogRows =
+    supaRows && supaRows.length > 0
+      ? supaRows
+      : db
+          .prepare(
+            'SELECT id, title, category, subcategory, brand, price, short_description, description, ingredients, stock FROM products'
+          )
+          .all();
+
+  const systemInstruction = `You are the Karar Matab Unani Herbal Care AI Assistant for an authentic Pakistani Unani & Herbal e-commerce store ("Karar Matab").
+
+CRITICAL RULES:
+1. Answer ONLY what the user actually asked — directly, accurately, and naturally. Never give generic canned greetings or unrelated answers.
+2. Match the user's language automatically: if they write in Roman Urdu (e.g., "kya", "hai", "kitne ka hai", "batao"), reply in natural Roman Urdu; if in Urdu script, reply in Urdu; if in English, reply in clear, warm English.
+3. Keep replies concise and helpful (typically 2 to 4 clear sentences, plain text without markdown **bold** stars or bullet clutter so it reads cleanly in a chat bubble).
+4. When the user asks about products, prices, ingredients, benefits, or recommendations, use ONLY real products and prices (in Rs.) from the Store Catalog JSON below.
+5. For medical/health questions, recommend suitable Unani/herbal products from the catalog thoughtfully and suggest consulting a qualified Hakim or physician for serious conditions.
+
+STORE DETAILS & POLICIES:
+- Store Name: Karar Matab — 100% Pure Unani Herbal Care (Pakistan)
+- Payments Accepted: Cash on Delivery (COD), JazzCash, Easypaisa, Meezan Bank transfer, Mastercard/Visa Card
+- Shipping: Express delivery (1-2 days) & Standard delivery (2-4 days) nationwide across Pakistan
+- Order Tracking: Click "Track Package" in the website header and enter the Order ID
+- Custom Bundles: Use the Interactive Wellness Basket Builder on the homepage to bundle 3+ herbs for extra savings
+- Return Policy: 7-day purity & exchange guarantee on sealed Unani formulations
+
+LIVE STORE CATALOG JSON:
+${JSON.stringify(catalogRows)}`;
+
+  try {
+    const chat = ai.chats.create({
+      model: 'gemini-4-hydrogen',
+      history,
+      config: {
+        systemInstruction,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
+    });
+
+    const response = await chat.sendMessage({ message });
+    const reply = (response.text ?? '').trim();
+    if (!reply) {
+      return res.status(422).json({ error: 'AI returned an empty response. Please try again.' });
+    }
+    res.json({ reply });
+  } catch (err: unknown) {
+    const rawMsg = err instanceof Error ? err.message : 'AI chat request failed.';
+    let cleanMsg = rawMsg;
+    try {
+      const parsedErr = JSON.parse(rawMsg);
+      if (parsedErr?.error?.message) {
+        cleanMsg = String(parsedErr.error.message);
+      }
+    } catch {
+      // rawMsg is already plain text
+    }
+    if (
+      cleanMsg.includes('PERMISSION_DENIED') ||
+      cleanMsg.includes('API_KEY_INVALID') ||
+      cleanMsg.includes('free tier is not available')
+    ) {
+      cleanMsg =
+        'Gemini API key needs billing enabled or a valid GEMINI_API_KEY configured in Settings > Secrets.';
+    }
+    res.status(422).json({ error: cleanMsg });
   }
 });
 

@@ -9,6 +9,7 @@ interface ChatMessage {
   sender: 'bot' | 'user';
   text: string;
   time: string;
+  isError?: boolean;
 }
 
 const SUGGESTED_PROMPTS = [
@@ -148,35 +149,14 @@ export const KararMatabLiveChat: React.FC = () => {
     }
   }, [isOpen]);
 
-  const generateBotReply = (promptText: string): string => {
-    const lower = promptText.toLowerCase();
-    if (lower.includes('recommend') || lower.includes('remed') || lower.includes('shilajit') || lower.includes('majoon') || lower.includes('honey')) {
-      return 'Our top pure Unani picks right now are Pure Himalayan Shilajit, Sidr Honey, and Herbal Majoon — all 100% organic with 45% seasonal savings active.';
-    }
-    if (lower.includes('track') || lower.includes('order') || lower.includes('status')) {
-      return 'You can track your package anytime by clicking "Track Package" in the top website header using your Order ID.';
-    }
-    if (lower.includes('deliver') || lower.includes('cod') || lower.includes('shipping')) {
-      return 'We ship nationwide across Pakistan with Cash on Delivery (COD), JazzCash, Easypaisa & Meezan Bank — express 1-2 day and standard 2-4 day delivery.';
-    }
-    if (lower.includes('basket') || lower.includes('custom')) {
-      return 'Scroll to our Interactive Wellness Basket Builder on the homepage to bundle 3+ herbs with an extra multi-pack discount.';
-    }
-    if (lower.includes('price') || lower.includes('cost') || lower.includes('rs') || lower.includes('discount')) {
-      return 'All formulations feature our live 45% seasonal discount directly on the product cards, starting from affordable single jars to full wellness packs.';
-    }
-    if (lower.includes('return') || lower.includes('exchange') || lower.includes('refund')) {
-      return 'Every Karar Matab order is backed by our 7-day purity & exchange guarantee on sealed Unani formulations.';
-    }
-    if (lower.includes('hi') || lower.includes('hello') || lower.includes('salam')) {
-      return 'Wa Alaikum Assalam! How can I help you choose the right Karar Matab Unani formulation today?';
-    }
-    return 'Thank you for asking Karar Matab Herbal Care! Tell me which health goal or Unani remedy you are looking for and I will guide you right away.';
-  };
-
-  const sendPrompt = (text: string) => {
+  const sendPrompt = async (text: string) => {
     const clean = text.trim();
     if (!clean || isTyping) return;
+
+    const historySnapshot = messages
+      .filter((m) => !m.isError)
+      .slice(-12)
+      .map((m) => ({ sender: m.sender, text: m.text }));
 
     const userMsg: ChatMessage = {
       id: `${Date.now()}-u`,
@@ -188,19 +168,63 @@ export const KararMatabLiveChat: React.FC = () => {
     setInputVal('');
     setIsTyping(true);
 
-    window.setTimeout(() => {
-      const reply = generateBotReply(clean);
+    try {
+      const response = await fetch('/api/ai/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: clean,
+          history: historySnapshot,
+        }),
+      });
+      const rawText = await response.text();
+      let data: { reply?: string; error?: string } = {};
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        // non-JSON response
+      }
+      const replyText = typeof data?.reply === 'string' ? data.reply.trim() : '';
+      if (!response.ok || !replyText) {
+        const errText =
+          typeof data?.error === 'string' && data.error.trim()
+            ? data.error.trim()
+            : `AI request failed (HTTP ${response.status}). Check Settings > Secrets for GEMINI_API_KEY.`;
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `${Date.now()}-e`,
+            sender: 'bot',
+            text: errText,
+            time: currentTimeStr(),
+            isError: true,
+          },
+        ]);
+      } else {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `${Date.now()}-b`,
+            sender: 'bot',
+            text: replyText,
+            time: currentTimeStr(),
+          },
+        ]);
+      }
+    } catch {
       setMessages((prev) => [
         ...prev,
         {
-          id: `${Date.now()}-b`,
+          id: `${Date.now()}-e`,
           sender: 'bot',
-          text: reply,
+          text: 'Network error while contacting the AI assistant. Please try again.',
           time: currentTimeStr(),
+          isError: true,
         },
       ]);
+    } finally {
       setIsTyping(false);
-    }, 560);
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -402,6 +426,8 @@ export const KararMatabLiveChat: React.FC = () => {
                     className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed ${
                       m.sender === 'user'
                         ? 'bg-white/14 text-white border border-white/10 rounded-tr-sm'
+                        : m.isError
+                        ? 'border border-rose-400/35 bg-rose-500/15 text-rose-100 rounded-tl-sm'
                         : 'border border-white/[0.08] bg-gradient-to-br from-white/[0.08] to-white/[0.02] text-white/95 rounded-tl-sm'
                     }`}
                   >

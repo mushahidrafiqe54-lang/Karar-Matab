@@ -377,7 +377,8 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
     const category =
       HEALTH_CATEGORIES.find((c) => c.id === route.categoryId) || HEALTH_CATEGORIES[0];
     const meta = CATEGORY_META[category.id] || CATEGORY_META['cat-plan'];
-    const matchingProducts = ALL_PRODUCTS.filter((p) =>
+    const sourceCatalog = products && products.length > 0 ? products : ALL_PRODUCTS;
+    const matchingProducts = sourceCatalog.filter((p) =>
       meta.filterKeys.includes(p.category)
     );
     const displayProducts =

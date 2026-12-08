@@ -51,6 +51,7 @@ import {
   ProductQuickViewModal,
 } from './components/Modals';
 import { CategoryIcon } from './components/CategoryIcons';
+import { CategoryAppMorphModal } from './components/CategoryAppMorphModal';
 import { LinkedPageView, PageRoute } from './components/LinkedPages';
 import { CheckoutPage } from './components/CheckoutPage';
 import { ShopPage } from './components/ShopPage';
@@ -66,6 +67,7 @@ import {
   UserSession,
   LanguageCode,
   ThemeMode,
+  StoreVideo,
 } from './types/store';
 import { TRANSLATIONS, formatCurrency } from './i18n/translations';
 import {
@@ -96,6 +98,8 @@ import {
 import { supabase, supabaseFetchStorefront, supabaseSignOut, supabaseUpdatePassword } from './lib/supabase';
 import { SignOutFlyawayModal } from './components/SignOutFlyawayModal';
 import { AdminWelcomeModal } from './components/AdminWelcomeModal';
+import { AnimatedReviewsAccordion } from './components/AnimatedReviewsAccordion';
+import { VideoShowcaseSection } from './components/VideoShowcaseSection';
 
 const DEFAULT_PRODUCTS: StoreProduct[] = ALL_PRODUCTS.map((p, idx) => ({
   id: p.id,
@@ -153,8 +157,9 @@ const DEFAULT_SECTIONS: HomepageSectionConfig[] = [
   { id: 'ai_recommended', label: 'AI Recommended Remedies', title: 'AI Recommended Remedies For You', enabled: true, sortOrder: 8 },
   { id: 'top_brands', label: 'Top Brands', title: 'Trusted Unani & Herbal Brands', enabled: true, sortOrder: 9 },
   { id: 'customer_reviews', label: 'Customer Reviews', title: 'Verified Customer Reviews', enabled: true, sortOrder: 10 },
-  { id: 'upcoming', label: 'Upcoming Formulations', title: 'Upcoming Herbal Formulations', enabled: true, sortOrder: 11 },
-  { id: 'instagram_social', label: 'Instagram / Social Gallery', title: 'Karar Matab Community & Botanical Moments', enabled: true, sortOrder: 12 },
+  { id: 'videos', label: 'Herbal Video Showcase', title: 'Karar Matab Video Showcase', enabled: true, sortOrder: 11 },
+  { id: 'upcoming', label: 'Upcoming Formulations', title: 'Upcoming Herbal Formulations', enabled: true, sortOrder: 12 },
+  { id: 'instagram_social', label: 'Instagram / Social Gallery', title: 'Karar Matab Community & Botanical Moments', enabled: true, sortOrder: 13 },
 ];
 
 const DEFAULT_COUPONS: CouponRecord[] = [
@@ -269,6 +274,7 @@ export default function App() {
   const [settings, setSettings] = useState<StoreSettings>(DEFAULT_SETTINGS);
   const [coupons, setCoupons] = useState<CouponRecord[]>(DEFAULT_COUPONS);
   const [reviews, setReviews] = useState<CustomerReview[]>([]);
+  const [videos, setVideos] = useState<StoreVideo[]>([]);
 
   // Auth & User State (Bearer token held strictly in memory, never localStorage)
   const [session, setSession] = useState<UserSession | null>(null);
@@ -304,6 +310,7 @@ export default function App() {
   };
   const [activeBasket, setActiveBasket] = useState<BasketItem | null>(null);
   const [quickViewProduct, setQuickViewProduct] = useState<ProductItem | StoreProduct | null>(null);
+  const [openedCategoryId, setOpenedCategoryId] = useState<string | null>(null);
   const [categoriesMenuOpen, setCategoriesMenuOpen] = useState(false);
   const [notifiedIds, setNotifiedIds] = useState<string[]>([]);
   const [newsletterEmail, setNewsletterEmail] = useState('');
@@ -366,6 +373,9 @@ export default function App() {
         }
         if (Array.isArray(data.reviews)) {
           setReviews(data.reviews);
+        }
+        if (Array.isArray(data.videos)) {
+          setVideos(data.videos);
         }
         return;
       }
@@ -1061,6 +1071,7 @@ export default function App() {
           products={products}
           sections={sections}
           settings={settings}
+          videos={videos}
           onAdminAuthenticated={(u) => {
             setSession(u);
             triggerVoiceGreeting();
@@ -2022,6 +2033,7 @@ export default function App() {
             products={products}
             sections={sections}
             settings={settings}
+            videos={videos}
             onAdminAuthenticated={(u) => {
               setSession(u);
               triggerVoiceGreeting();
@@ -2342,25 +2354,36 @@ export default function App() {
             />
 
             <StaggerGrid className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-6">
-              {HEALTH_CATEGORIES.map((cat) => (
-                <StaggerItem key={cat.id}>
-                  <a
-                    href={`#/category/${cat.id}`}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigate({ type: 'category', categoryId: cat.id });
-                    }}
-                    className="group flex flex-col items-center text-center focus-visible:outline-2 focus-visible:outline-[#0AA725] rounded-lg p-1"
-                  >
-                    <div className="rounded-full p-0.5 transition-all duration-300 group-hover:-translate-y-1.5 group-hover:scale-105 group-hover:shadow-md">
-                      <CategoryIcon id={cat.id} />
-                    </div>
-                    <span className="mt-1.5 text-[12px] font-bold text-[#142314] dark:text-emerald-100 group-hover:text-[#023F12] dark:group-hover:text-[#FACC15] transition-colors">
-                      {cat.label}
-                    </span>
-                  </a>
-                </StaggerItem>
-              ))}
+              {HEALTH_CATEGORIES.map((cat) => {
+                const isMorphedOpen = openedCategoryId === cat.id;
+                return (
+                  <StaggerItem key={cat.id}>
+                    <motion.button
+                      type="button"
+                      onClick={() => setOpenedCategoryId(cat.id)}
+                      whileHover={{ y: -5, scale: 1.07 }}
+                      whileTap={{ scale: 0.9 }}
+                      transition={{ type: 'spring', stiffness: 420, damping: 26 }}
+                      className="group flex w-full flex-col items-center text-center focus-visible:outline-2 focus-visible:outline-[#0AA725] rounded-2xl p-1 cursor-pointer"
+                    >
+                      {isMorphedOpen ? (
+                        <div className="h-[82px] w-[82px] rounded-full opacity-0" aria-hidden="true" />
+                      ) : (
+                        <motion.div
+                          layoutId={`category-app-morph-${cat.id}`}
+                          transition={{ type: 'spring', stiffness: 350, damping: 32, mass: 0.85 }}
+                          className="rounded-full p-0.5 shadow-xs group-hover:shadow-[0_10px_25px_rgba(2,63,18,0.18)] transition-shadow"
+                        >
+                          <CategoryIcon id={cat.id} />
+                        </motion.div>
+                      )}
+                      <span className="mt-1.5 text-[12px] font-bold text-[#142314] dark:text-emerald-100 group-hover:text-[#023F12] dark:group-hover:text-[#FACC15] transition-colors">
+                        {cat.label}
+                      </span>
+                    </motion.button>
+                  </StaggerItem>
+                );
+              })}
             </StaggerGrid>
           </div>
         </section>
@@ -3174,37 +3197,46 @@ export default function App() {
               lineClassName="h-[2px] w-12 sm:w-20 bg-[#276A31]"
               headingClassName="text-[18px] sm:text-[21px] font-extrabold text-[#142314] dark:text-white text-center"
             />
-            <StaggerGrid className="grid grid-cols-1 gap-3.5 md:grid-cols-3" stagger={0.07}>
-              {reviews.slice(0, 3).map((rev) => (
-                <StaggerItem key={rev.id}>
-                  <motion.div
-                    whileHover={{ y: -4 }}
-                    transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
-                    className="h-full rounded-xl border border-gray-200 dark:border-emerald-900 bg-white dark:bg-[#0D2112] p-4 shadow-xs hover:border-[#0AA725]/60 hover:shadow-md transition-all duration-200"
-                  >
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-extrabold text-[#023F12] dark:text-white">{rev.userName}</span>
-                      <span className="rounded bg-[#EFF9EE] px-2 py-0.5 text-[10px] font-bold text-[#024414]">
-                        Verified Buyer
-                      </span>
-                    </div>
-                    <div className="mt-1.5 flex text-[#F5B400]">
-                      {Array.from({ length: rev.rating }).map((_, i) => (
-                        <Star key={i} className="h-3.5 w-3.5 fill-current" />
-                      ))}
-                    </div>
-                    <p className="mt-2 text-xs leading-relaxed text-gray-700 dark:text-emerald-100/80">
-                      &ldquo;{rev.comment}&rdquo;
-                    </p>
-                    {rev.productTitle && (
-                      <p className="mt-2 text-[11px] font-bold text-[#0AA725]">
-                        Product: {rev.productTitle}
-                      </p>
-                    )}
-                  </motion.div>
-                </StaggerItem>
-              ))}
-            </StaggerGrid>
+            <AnimatedReviewsAccordion
+              reviews={reviews}
+              onViewProduct={(rev) => {
+                const matched =
+                  products.find((p) => p.id === rev.productId) ||
+                  products.find(
+                    (p) =>
+                      rev.productTitle &&
+                      p.title.toLowerCase() === rev.productTitle.toLowerCase()
+                  );
+                if (matched) {
+                  openQuickView(matched);
+                } else {
+                  navigate({ type: 'nav', pageId: 'herbal-remedies' });
+                }
+              }}
+            />
+          </div>
+        </section>
+      )}
+
+      {/* 9e. Herbal Video Showcase (Admin Managed) */}
+      {isSectionEnabled('videos') && (
+        <section className="bg-white dark:bg-[#06140A] py-7 px-4 border-t border-gray-100 dark:border-emerald-900">
+          <div className="mx-auto max-w-[1040px]">
+            <SectionHeadingAnimated
+              title={getSectionTitle('videos', 'Karar Matab Video Showcase')}
+              lineClassName="h-[2px] w-12 sm:w-20 bg-[#276A31]"
+              headingClassName="text-[18px] sm:text-[21px] font-extrabold text-[#142314] dark:text-white text-center"
+            />
+            <VideoShowcaseSection
+              videos={videos}
+              getProductImage={(pid) => products.find((p) => p.id === pid)?.image}
+              onViewProduct={(pid) => {
+                const matched = products.find((p) => p.id === pid);
+                if (matched) {
+                  openQuickView(matched);
+                }
+              }}
+            />
           </div>
         </section>
       )}
@@ -3865,6 +3897,13 @@ export default function App() {
           setReviews((prev) => [rev, ...prev]);
           fetchStorefront();
         }}
+      />
+      <CategoryAppMorphModal
+        openedCategoryId={openedCategoryId}
+        categories={HEALTH_CATEGORIES}
+        isHomeRoute={route.type === 'home'}
+        onClose={() => setOpenedCategoryId(null)}
+        onOpenFullPage={(categoryId) => navigate({ type: 'category', categoryId })}
       />
       <GlobalFlyToBagOverlay targetRef={headerCartBtnRef} />
       <OfflineIndicator />

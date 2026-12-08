@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 
 export interface ProductRow {
   id: string;
@@ -231,6 +233,15 @@ interface DatabaseState {
     email: string;
     created_at: string;
   }>;
+  videos: Array<{
+    id: string;
+    title: string;
+    caption: string;
+    video_url: string;
+    thumbnail_url: string;
+    product_id: string;
+    created_at: string;
+  }>;
 }
 
 const DEFAULT_STATE: DatabaseState = {
@@ -257,8 +268,9 @@ const DEFAULT_STATE: DatabaseState = {
     { id: 'ai_recommended', label: 'AI Recommended Products', title: 'AI Recommended Remedies For You', enabled: 1, sort_order: 9 },
     { id: 'brands', label: 'Top Brands', title: 'Trusted Unani & Herbal Brands', enabled: 1, sort_order: 10 },
     { id: 'reviews', label: 'Customer Reviews', title: 'Verified Customer Reviews', enabled: 1, sort_order: 11 },
-    { id: 'upcoming', label: 'Upcoming Formulations', title: 'Upcoming Herbal Formulations', enabled: 1, sort_order: 12 },
-    { id: 'social', label: 'Instagram / Social Gallery', title: 'Karar Matab Community & Botanical Moments', enabled: 1, sort_order: 13 },
+    { id: 'videos', label: 'Herbal Video Showcase', title: 'Karar Matab Video Showcase', enabled: 1, sort_order: 12 },
+    { id: 'upcoming', label: 'Upcoming Formulations', title: 'Upcoming Herbal Formulations', enabled: 1, sort_order: 13 },
+    { id: 'social', label: 'Instagram / Social Gallery', title: 'Karar Matab Community & Botanical Moments', enabled: 1, sort_order: 14 },
   ],
   store_settings: {
     id: 1,
@@ -278,6 +290,7 @@ const DEFAULT_STATE: DatabaseState = {
     { code: 'FREESHIP', type: 'freeship', value: 200, active: 1 },
   ],
   addresses: [],
+  videos: [],
   orders: [
     {
       id: 1,
@@ -927,9 +940,38 @@ class UniversalDatabase {
     reviews: 5,
   };
 
+  private videosFilePath = path.resolve(process.cwd(), 'data', 'videos.json');
+
   constructor() {
     this.state = JSON.parse(JSON.stringify(DEFAULT_STATE));
     this.state.products = JSON.parse(JSON.stringify(SEED_PRODUCTS));
+    this.loadVideosFromDisk();
+  }
+
+  private loadVideosFromDisk() {
+    try {
+      if (fs.existsSync(this.videosFilePath)) {
+        const raw = fs.readFileSync(this.videosFilePath, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          this.state.videos = parsed;
+        }
+      }
+    } catch {
+      // Ignore read errors in read-only environments
+    }
+  }
+
+  private saveVideosToDisk() {
+    try {
+      const dir = path.dirname(this.videosFilePath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      fs.writeFileSync(this.videosFilePath, JSON.stringify(this.state.videos, null, 2), 'utf8');
+    } catch {
+      // Ignore write errors in read-only environments
+    }
   }
 
   exec(sql: string) {
@@ -1306,6 +1348,33 @@ class UniversalDatabase {
       return { lastInsertRowid: 1, changes: 1 };
     }
 
+    // VIDEOS
+    if (lower.startsWith('insert into videos') || lower.startsWith('insert or replace into videos')) {
+      const [id, title, caption, video_url, thumbnail_url, product_id, created_at] = params;
+      const cleanId = String(id);
+      this.state.videos = this.state.videos.filter((v) => v.id !== cleanId);
+      this.state.videos.unshift({
+        id: cleanId,
+        title: String(title),
+        caption: String(caption || ''),
+        video_url: String(video_url),
+        thumbnail_url: String(thumbnail_url || ''),
+        product_id: String(product_id || ''),
+        created_at: String(created_at || new Date().toISOString()),
+      });
+      this.saveVideosToDisk();
+      return { lastInsertRowid: 1, changes: 1 };
+    }
+    if (lower.startsWith('delete from videos where id = ?')) {
+      const id = String(params[0]);
+      const len = this.state.videos.length;
+      this.state.videos = this.state.videos.filter((v) => v.id !== id);
+      if (this.state.videos.length !== len) {
+        this.saveVideosToDisk();
+      }
+      return { lastInsertRowid: 0, changes: len - this.state.videos.length };
+    }
+
     return { lastInsertRowid: 1, changes: 1 };
   }
 
@@ -1356,6 +1425,13 @@ class UniversalDatabase {
       const id = params[0];
       const p = this.state.products.find((prod) => prod.id === id);
       return p ? { ...p } : undefined;
+    }
+
+    // VIDEOS
+    if (lower.startsWith('select * from videos where id = ?')) {
+      const id = String(params[0]);
+      const v = this.state.videos.find((vid) => vid.id === id);
+      return v ? { ...v } : undefined;
     }
 
     // COUPONS
@@ -1496,6 +1572,11 @@ class UniversalDatabase {
     if (lower.includes('from wishlist where user_id = ?')) {
       const userId = Number(params[0]);
       return this.state.wishlist.filter((w) => w.user_id === userId);
+    }
+
+    // VIDEOS
+    if (lower.includes('from videos')) {
+      return [...this.state.videos];
     }
 
     return [];

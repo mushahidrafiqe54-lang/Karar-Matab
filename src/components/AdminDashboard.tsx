@@ -20,6 +20,8 @@ import {
   CheckCircle2,
   Mail,
   ExternalLink,
+  Video,
+  Film,
 } from 'lucide-react';
 import { AdminLoginScreen } from './AdminLoginScreen';
 import { AdminOrdersTable } from './AdminOrdersTable';
@@ -30,6 +32,7 @@ import {
   CouponRecord,
   UserSession,
   ProductType,
+  StoreVideo,
 } from '../types/store';
 import { OrderRecord } from './CartDrawer';
 import { formatCurrency } from '../i18n/translations';
@@ -39,6 +42,7 @@ interface AdminDashboardProps {
   products: StoreProduct[];
   sections: HomepageSectionConfig[];
   settings: StoreSettings;
+  videos: StoreVideo[];
   onAdminAuthenticated: (user: UserSession) => void;
   onRefreshStorefront: () => Promise<void>;
   onLogout?: () => void;
@@ -81,13 +85,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   products,
   sections,
   settings,
+  videos,
   onAdminAuthenticated,
   onRefreshStorefront,
   onLogout,
   onBackHome,
 }) => {
   const [adminConfigured, setAdminConfigured] = useState<boolean | null>(null);
-  const [tab, setTab] = useState<'overview' | 'products' | 'orders' | 'sections' | 'settings'>('overview');
+  const [tab, setTab] = useState<'overview' | 'products' | 'orders' | 'videos' | 'sections' | 'settings'>('overview');
 
   const [metrics, setMetrics] = useState({
     totalRevenue: 0,
@@ -159,6 +164,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     seal: false,
   });
   const [sessionNotes, setSessionNotes] = useState('');
+  const [videoForm, setVideoForm] = useState({
+    title: '',
+    caption: '',
+    videoUrl: '',
+    thumbnailUrl: '',
+    productId: '',
+  });
+  const [savingVideo, setSavingVideo] = useState(false);
+  const [videoNotice, setVideoNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [emailStatus, setEmailStatus] = useState<{
+    resendConfigured: boolean;
+    hasVerifiedDomainFrom: boolean;
+    emailFromDomain: string | null;
+    smtpConfigured: boolean;
+    canSendToAnyRecipient: boolean;
+    sandboxOnly: boolean;
+  } | null>(null);
+  const [testEmailTo, setTestEmailTo] = useState('');
+  const [testingEmail, setTestingEmail] = useState(false);
+  const [testEmailResult, setTestEmailResult] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   useEffect(() => {
     setSectionDrafts(sections);
@@ -178,9 +206,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const loadAdminOverview = useCallback(async () => {
     if (!session?.token || session.role !== 'admin') return;
     try {
-      const resp = await fetch('/api/admin/overview', {
-        headers: { Authorization: `Bearer ${session.token}` },
-      });
+      const [resp, emailResp] = await Promise.all([
+        fetch('/api/admin/overview', {
+          headers: { Authorization: `Bearer ${session.token}` },
+        }),
+        fetch('/api/admin/email-status', {
+          headers: { Authorization: `Bearer ${session.token}` },
+        }).catch(() => null),
+      ]);
       if (resp.ok) {
         const data = await resp.json();
         setMetrics(data.metrics);
@@ -192,6 +225,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           type: 'error',
           text: 'Admin session expired. Please click Sign Out and sign in again.',
         });
+      }
+      if (emailResp && emailResp.ok) {
+        const eData = await emailResp.json().catch(() => null);
+        if (eData) setEmailStatus(eData);
       }
     } catch {
       // ignore transient network check
@@ -641,6 +678,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   { id: 'overview' as const, label: 'Overview & Alerts', icon: BarChart3 },
                   { id: 'products' as const, label: `Products (${products.length})`, icon: Package },
                   { id: 'orders' as const, label: `Orders (${orders.length})`, icon: ShoppingBag },
+                  { id: 'videos' as const, label: `Videos (${videos.length})`, icon: Video },
                   { id: 'sections' as const, label: 'Homepage Sections', icon: LayoutGrid },
                   { id: 'settings' as const, label: 'Settings & Coupons', icon: Settings },
                 ].map((t, idx) => {
@@ -1399,6 +1437,349 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             )}
 
+            {tab === 'videos' && (
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                {/* Admin-Only Video Upload / Add Form */}
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!session?.token || savingVideo) return;
+                    setVideoNotice(null);
+                    if (!videoForm.title.trim() || !videoForm.videoUrl.trim()) {
+                      setVideoNotice({
+                        type: 'error',
+                        text: 'Please provide both a video title and a video file or URL.',
+                      });
+                      return;
+                    }
+                    setSavingVideo(true);
+                    try {
+                      const resp = await fetch('/api/admin/videos', {
+                        method: 'POST',
+                        headers: {
+                          'Content-Type': 'application/json',
+                          Authorization: `Bearer ${session.token}`,
+                        },
+                        body: JSON.stringify(videoForm),
+                      });
+                      const data = await resp.json().catch(() => ({}));
+                      if (!resp.ok) {
+                        setVideoNotice({
+                          type: 'error',
+                          text: data.error || 'Could not publish video.',
+                        });
+                      } else {
+                        setVideoForm({
+                          title: '',
+                          caption: '',
+                          videoUrl: '',
+                          thumbnailUrl: '',
+                          productId: '',
+                        });
+                        await onRefreshStorefront();
+                        setVideoNotice({
+                          type: 'success',
+                          text: 'Video published! It is now live in the Storefront Video Showcase.',
+                        });
+                        setSaveBanner({
+                          type: 'success',
+                          text: 'Video published to storefront!',
+                        });
+                      }
+                    } catch {
+                      setVideoNotice({
+                        type: 'error',
+                        text: 'Network error while uploading video.',
+                      });
+                    } finally {
+                      setSavingVideo(false);
+                    }
+                  }}
+                  className="lg:col-span-5 rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-5 space-y-4"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="flex items-center gap-2 text-sm font-extrabold text-[#142314] dark:text-white">
+                      <Video className="h-4 w-4 text-[#0AA725]" />
+                      Add Storefront Video (Admin Only)
+                    </h2>
+                    <span className="rounded-full bg-[#EFF9EE] dark:bg-emerald-950/70 px-2.5 py-0.5 text-[10px] font-bold text-[#024414] dark:text-[#86EFAC]">
+                      Admin Protected
+                    </span>
+                  </div>
+
+                  {videoNotice && (
+                    <div
+                      className={`rounded-xl border px-3 py-2 text-xs font-bold ${
+                        videoNotice.type === 'error'
+                          ? 'border-red-200 bg-red-50 text-red-700'
+                          : 'border-emerald-200 bg-[#EFF9EE] text-[#024414]'
+                      }`}
+                    >
+                      {videoNotice.text}
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-500 mb-1">
+                      Video Title *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={videoForm.title}
+                      onChange={(e) => setVideoForm({ ...videoForm, title: e.target.value })}
+                      placeholder="e.g. How Pure Himalayan Shilajit is Purified"
+                      className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs text-[#142314] dark:text-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-500 mb-1">
+                      Upload Video File (MP4 / WebM / MOV, max 18MB) or Paste URL *
+                    </label>
+                    <div className="flex flex-col gap-2">
+                      <label className="inline-flex items-center justify-center gap-2 rounded-xl border border-dashed border-[#0AA725]/60 bg-[#F7FBF6] dark:bg-[#0B160D] px-3 py-2.5 text-xs font-bold text-[#024414] dark:text-[#86EFAC] hover:bg-[#EFF9EE] transition-colors cursor-pointer">
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>
+                          {videoForm.videoUrl.startsWith('data:video/')
+                            ? 'Video File Attached (Ready to Publish)'
+                            : 'Choose Video From Computer / Mobile'}
+                        </span>
+                        <input
+                          type="file"
+                          accept="video/mp4,video/webm,video/quicktime,video/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            if (file.size > 18 * 1024 * 1024) {
+                              setVideoNotice({
+                                type: 'error',
+                                text: 'Video file is too large (max 18MB). Use a shorter clip or paste a YouTube/MP4 link.',
+                              });
+                              return;
+                            }
+                            const reader = new FileReader();
+                            reader.onload = () => {
+                              if (typeof reader.result === 'string') {
+                                setVideoForm((prev) => ({
+                                  ...prev,
+                                  videoUrl: reader.result as string,
+                                  title: prev.title || file.name.replace(/\.[^.]+$/, ''),
+                                }));
+                                setVideoNotice(null);
+                              }
+                            };
+                            reader.readAsDataURL(file);
+                          }}
+                        />
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={
+                          videoForm.videoUrl.startsWith('data:video/')
+                            ? '[Uploaded Video File Attached]'
+                            : videoForm.videoUrl
+                        }
+                        onChange={(e) => setVideoForm({ ...videoForm, videoUrl: e.target.value })}
+                        placeholder="https://youtube.com/watch?v=... or https://.../video.mp4"
+                        className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs text-[#142314] dark:text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-500 mb-1">
+                      Description / Caption
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={videoForm.caption}
+                      onChange={(e) => setVideoForm({ ...videoForm, caption: e.target.value })}
+                      placeholder="Short note about dosage, herbal benefits, or preparation..."
+                      className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs text-[#142314] dark:text-white"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-500 mb-1">
+                        Link Product (Optional)
+                      </label>
+                      <select
+                        value={videoForm.productId}
+                        onChange={(e) => setVideoForm({ ...videoForm, productId: e.target.value })}
+                        className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-2.5 py-2 text-xs text-[#142314] dark:text-white"
+                      >
+                        <option value="">No linked product</option>
+                        {products.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.title}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-500 mb-1">
+                        Thumbnail URL (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={videoForm.thumbnailUrl}
+                        onChange={(e) =>
+                          setVideoForm({ ...videoForm, thumbnailUrl: e.target.value })
+                        }
+                        placeholder="https://... or /assets/..."
+                        className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs text-[#142314] dark:text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={savingVideo}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#024414] hover:bg-[#035a1b] py-2.5 text-xs font-extrabold text-white shadow disabled:opacity-60 cursor-pointer"
+                  >
+                    {savingVideo ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>Publishing Video...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>Publish Video to Storefront</span>
+                      </>
+                    )}
+                  </button>
+                </form>
+
+                {/* Published Videos List */}
+                <div className="lg:col-span-7 rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-extrabold text-[#142314] dark:text-white">
+                      Published Storefront Videos ({videos.length})
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => onBackHome()}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0AA725] hover:underline cursor-pointer"
+                    >
+                      <span>View on Storefront</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </button>
+                  </div>
+
+                  {videos.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-gray-200 dark:border-[#2B4B30] p-8 text-center">
+                      <Film className="mx-auto h-8 w-8 text-gray-400 mb-2" />
+                      <p className="text-xs font-bold text-gray-600 dark:text-gray-300">
+                        No videos added yet
+                      </p>
+                      <p className="mt-1 text-[11px] text-gray-400">
+                        Upload a video file or paste a YouTube/MP4 link on the left to show it in your website&apos;s Video Showcase.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
+                      {videos.map((v) => (
+                        <div
+                          key={v.id}
+                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-gray-200 dark:border-[#1E3522] bg-[#FAFBF9] dark:bg-[#0B160D] p-3"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="flex h-16 w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-black text-white">
+                              {v.videoUrl.startsWith('/assets/uploads/') ||
+                              v.videoUrl.startsWith('data:video/') ||
+                              /\.(mp4|webm|mov)(\?.*)?$/i.test(v.videoUrl) ? (
+                                <video
+                                  src={v.videoUrl}
+                                  poster={v.thumbnailUrl}
+                                  muted
+                                  preload="metadata"
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : v.thumbnailUrl ? (
+                                <img
+                                  src={v.thumbnailUrl}
+                                  alt={v.title}
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <Film className="h-6 w-6 text-emerald-300" />
+                              )}
+                            </div>
+
+                            <div className="min-w-0">
+                              <h3 className="text-xs font-extrabold text-[#142314] dark:text-white truncate">
+                                {v.title}
+                              </h3>
+                              {v.caption && (
+                                <p className="mt-0.5 text-[11px] text-gray-500 dark:text-gray-400 line-clamp-1">
+                                  {v.caption}
+                                </p>
+                              )}
+                              <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px]">
+                                {v.productTitle && (
+                                  <span className="rounded bg-[#EFF9EE] px-2 py-0.5 font-bold text-[#024414]">
+                                    Product: {v.productTitle}
+                                  </span>
+                                )}
+                                <span className="text-gray-400 truncate max-w-[200px]">
+                                  {v.videoUrl.startsWith('/assets/uploads/')
+                                    ? 'Uploaded Video File'
+                                    : v.videoUrl.startsWith('data:video/')
+                                    ? 'Embedded Video'
+                                    : v.videoUrl}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!session?.token) return;
+                              try {
+                                const resp = await fetch(`/api/admin/videos/${encodeURIComponent(v.id)}`, {
+                                  method: 'DELETE',
+                                  headers: { Authorization: `Bearer ${session.token}` },
+                                });
+                                if (resp.ok) {
+                                  await onRefreshStorefront();
+                                  setVideoNotice({
+                                    type: 'success',
+                                    text: `Removed "${v.title}" from storefront.`,
+                                  });
+                                } else {
+                                  const errData = await resp.json().catch(() => ({}));
+                                  setVideoNotice({
+                                    type: 'error',
+                                    text: errData.error || 'Failed to delete video.',
+                                  });
+                                }
+                              } catch {
+                                setVideoNotice({
+                                  type: 'error',
+                                  text: 'Network error while deleting video.',
+                                });
+                              }
+                            }}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-[11px] font-bold text-red-700 hover:bg-red-100 cursor-pointer self-end sm:self-center"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>Delete</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
             {tab === 'settings' && (
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
                 <form
@@ -1586,6 +1967,162 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </div>
                     ))}
                   </div>
+                </div>
+
+                {/* Email Delivery (Resend / Gmail SMTP) Diagnostics & Test Send */}
+                <div className="lg:col-span-12 rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="flex items-center gap-2 text-sm font-extrabold text-[#142314] dark:text-white">
+                        <Mail className="h-4 w-4 text-[#0AA725]" />
+                        Customer Email Delivery (Send to Any Email Address)
+                      </h2>
+                      <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                        Automatically sends order confirmations, status updates, and tracking receipts to any customer email.
+                      </p>
+                    </div>
+                    {emailStatus && (
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-extrabold ${
+                          emailStatus.canSendToAnyRecipient
+                            ? 'bg-emerald-100 text-[#024414] dark:bg-emerald-950/70 dark:text-[#86EFAC]'
+                            : 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300'
+                        }`}
+                      >
+                        {emailStatus.canSendToAnyRecipient
+                          ? 'Ready for Any Recipient Email'
+                          : emailStatus.sandboxOnly
+                          ? 'Resend Sandbox Only (Owner Email)'
+                          : 'Email Credentials Needed'}
+                      </span>
+                    )}
+                  </div>
+
+                  {emailStatus && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                      <div className="rounded-xl border border-gray-200 dark:border-[#1E3522] bg-[#FAFBF9] dark:bg-[#0B160D] p-3">
+                        <p className="text-[11px] font-bold text-gray-500">Resend API Key</p>
+                        <p className="mt-1 font-extrabold text-[#142314] dark:text-white">
+                          {emailStatus.resendConfigured ? 'Configured' : 'Not Configured'}
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-gray-200 dark:border-[#1E3522] bg-[#FAFBF9] dark:bg-[#0B160D] p-3">
+                        <p className="text-[11px] font-bold text-gray-500">Verified Resend Domain</p>
+                        <p className="mt-1 font-extrabold text-[#142314] dark:text-white">
+                          {emailStatus.hasVerifiedDomainFrom && emailStatus.emailFromDomain
+                            ? emailStatus.emailFromDomain
+                            : 'Using Sandbox (onboarding@resend.dev)'}
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-gray-200 dark:border-[#1E3522] bg-[#FAFBF9] dark:bg-[#0B160D] p-3">
+                        <p className="text-[11px] font-bold text-gray-500">Gmail SMTP Fallback</p>
+                        <p className="mt-1 font-extrabold text-[#142314] dark:text-white">
+                          {emailStatus.smtpConfigured ? 'Configured' : 'Not Configured'}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="rounded-xl border border-emerald-200/80 dark:border-[#1E3522] bg-[#F7FBF6] dark:bg-[#0B160D] p-3.5 text-xs text-[#142314] dark:text-gray-200 space-y-1.5">
+                    <p className="font-extrabold text-[#024414] dark:text-[#86EFAC]">
+                      How to send emails to any customer email address:
+                    </p>
+                    <p>
+                      Open AI Studio <strong>Settings → Secrets</strong> (never paste keys in chat) and configure either:
+                    </p>
+                    <ul className="list-disc pl-5 space-y-1 text-[11.5px] text-gray-600 dark:text-gray-300">
+                      <li>
+                        <strong>Resend (Custom Domain):</strong> Add <code className="font-bold">RESEND_API_KEY</code> and set{' '}
+                        <code className="font-bold">EMAIL_FROM</code> to an address on your verified domain in{' '}
+                        <code className="font-bold">resend.com/domains</code> (e.g.{' '}
+                        <code className="font-bold">Karar Matab &lt;orders@yourdomain.com&gt;</code>). Without a verified domain, Resend only sends to your own Resend account email.
+                      </li>
+                      <li>
+                        <strong>Gmail SMTP (No custom domain needed):</strong> Add <code className="font-bold">SMTP_USER</code> (your Gmail) and{' '}
+                        <code className="font-bold">SMTP_PASS</code> (a 16-character Google App Password) to email any customer directly.
+                      </li>
+                    </ul>
+                  </div>
+
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!session?.token || testingEmail) return;
+                      const cleanTo = testEmailTo.trim();
+                      if (!cleanTo) return;
+                      setTestingEmail(true);
+                      setTestEmailResult(null);
+                      try {
+                        const resp = await fetch('/api/admin/test-email', {
+                          method: 'POST',
+                          headers: {
+                            'Content-Type': 'application/json',
+                            Authorization: `Bearer ${session.token}`,
+                          },
+                          body: JSON.stringify({ to: cleanTo }),
+                        });
+                        const data = await resp.json().catch(() => ({}));
+                        if (data.status) setEmailStatus(data.status);
+                        if (resp.ok && data.sent) {
+                          setTestEmailResult({
+                            type: 'success',
+                            text: `Test email delivered to ${data.to} via ${data.provider}${data.emailId ? ` (ID: ${data.emailId})` : ''}!`,
+                          });
+                        } else {
+                          setTestEmailResult({
+                            type: 'error',
+                            text: data.error || 'Could not send test email.',
+                          });
+                        }
+                      } catch {
+                        setTestEmailResult({
+                          type: 'error',
+                          text: 'Network error while sending test email.',
+                        });
+                      } finally {
+                        setTestingEmail(false);
+                      }
+                    }}
+                    className="flex flex-col sm:flex-row gap-2.5 pt-1"
+                  >
+                    <input
+                      type="email"
+                      required
+                      value={testEmailTo}
+                      onChange={(e) => setTestEmailTo(e.target.value)}
+                      placeholder="Enter any recipient email to test (e.g. customer@gmail.com)"
+                      className="flex-1 rounded-xl border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3.5 py-2 text-xs text-[#142314] dark:text-white"
+                    />
+                    <button
+                      type="submit"
+                      disabled={testingEmail}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#024414] hover:bg-[#035a1b] px-4 py-2 text-xs font-extrabold text-white disabled:opacity-60 cursor-pointer shrink-0"
+                    >
+                      {testingEmail ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          <span>Sending Test...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Mail className="h-3.5 w-3.5" />
+                          <span>Send Test Email</span>
+                        </>
+                      )}
+                    </button>
+                  </form>
+
+                  {testEmailResult && (
+                    <div
+                      className={`rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+                        testEmailResult.type === 'success'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200'
+                          : 'border-amber-200 bg-amber-50 text-amber-950 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200'
+                      }`}
+                    >
+                      {testEmailResult.text}
+                    </div>
+                  )}
                 </div>
               </div>
             )}

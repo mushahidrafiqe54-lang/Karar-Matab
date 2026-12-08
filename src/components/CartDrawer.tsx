@@ -18,6 +18,8 @@ import {
   Loader2,
   Check,
   Wifi,
+  Mail,
+  ExternalLink,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ProductItem } from '../data/catalog';
@@ -58,6 +60,9 @@ export interface OrderRecord {
   subtotal?: number;
   shippingFee?: number;
   discountAmount?: number;
+  emailSent?: boolean;
+  emailError?: string | null;
+  emailDraft?: { gmailUrl?: string; mailtoUrl?: string } | null;
 }
 
 interface CartDrawerProps {
@@ -1025,6 +1030,27 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                           <strong className="text-[#023F12]">{placedOrder.trackingId}</strong> is
                           ready.
                         </p>
+
+                        {placedOrder.email && (
+                          <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2 text-[11px]">
+                            {placedOrder.emailSent ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 font-bold text-[#024414]">
+                                <Mail className="h-3.5 w-3.5 text-[#0AA725]" />
+                                Receipt emailed to {placedOrder.email}
+                              </span>
+                            ) : placedOrder.emailDraft?.gmailUrl ? (
+                              <a
+                                href={placedOrder.emailDraft.gmailUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-white px-3 py-1 font-bold text-[#024414] hover:bg-emerald-50"
+                              >
+                                <ExternalLink className="h-3 w-3" />
+                                Email receipt copy ({placedOrder.email})
+                              </a>
+                            ) : null}
+                          </div>
+                        )}
 
                         <div className="mt-4 flex flex-wrap justify-center gap-2.5">
                           <button

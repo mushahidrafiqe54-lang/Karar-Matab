@@ -97,5 +97,16 @@ export interface UserSession {
   token: string;
 }
 
+export interface StoreVideo {
+  id: string;
+  title: string;
+  caption?: string;
+  videoUrl: string;
+  thumbnailUrl?: string;
+  productId?: string;
+  productTitle?: string;
+  createdAt: string;
+}
+
 export type LanguageCode = 'en' | 'ur';
 export type ThemeMode = 'light' | 'dark';
