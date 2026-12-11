@@ -592,13 +592,20 @@ export const ShopPage: React.FC<ShopPageProps> = ({
                           {prod.shortDescription || prod.description}
                         </p>
                         <div className="mt-2 flex items-center gap-1">
-                          <div className="flex text-[#F5B400]">
+                          <div className="flex">
                             {Array.from({ length: 5 }).map((_, i) => (
-                              <Star key={i} className="h-3 w-3 fill-current" />
+                              <Star
+                                key={i}
+                                className={`h-3 w-3 ${
+                                  prod.reviews > 0 && i < Math.round(prod.rating)
+                                    ? 'fill-current text-[#F5B400]'
+                                    : 'text-gray-300 dark:text-emerald-800'
+                                }`}
+                              />
                             ))}
                           </div>
                           <span className="text-xs font-semibold text-gray-500 dark:text-gray-400 tabular-nums">
-                            {prod.rating} ({prod.reviews})
+                            {prod.reviews > 0 ? `${prod.rating.toFixed(1)} (${prod.reviews})` : 'No reviews yet'}
                           </span>
                         </div>
                         <div className="mt-2 flex items-baseline gap-2">

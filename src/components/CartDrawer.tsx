@@ -38,12 +38,14 @@ import { PaymentCardBrandBadge } from './PaymentBrandIcons';
 
 export interface CartEntry {
   id: string;
+  productId?: string;
   title: string;
   price: number;
   image: string;
   quantity: number;
   packSize?: string;
   variant?: string;
+  bundleItemIds?: string[];
 }
 
 export interface OrderRecord {
@@ -142,8 +144,8 @@ const CARD_VISUALS: {
     swatchGradient: 'linear-gradient(135deg, #312E81, #818CF8)',
     subtitle: (_phone, cardNumber, cardExpiry) => {
       const digits = cardNumber.replace(/\D/g, '');
-      const last4 = digits.length >= 4 ? digits.slice(-4) : '4242';
-      return `•••• ${last4} · ${cardExpiry || '08 / 29'}`;
+      const last4 = digits.length >= 4 ? digits.slice(-4) : '••••';
+      return `•••• ${last4}${cardExpiry ? ` · ${cardExpiry}` : ''}`;
     },
   },
   {
@@ -226,9 +228,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const defaultAddr = savedAddresses.find((a) => a.isDefault) || savedAddresses[0];
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodId>('jazzcash');
   const [shippingMethod, setShippingMethod] = useState<'standard' | 'express'>('standard');
-  const [cardNumber, setCardNumber] = useState('4242 4242 4242 4242');
-  const [cardExpiry, setCardExpiry] = useState('08 / 29');
-  const [cardCvc, setCardCvc] = useState('382');
+  const [cardNumber, setCardNumber] = useState('');
+  const [cardExpiry, setCardExpiry] = useState('');
+  const [cardCvc, setCardCvc] = useState('');
   const [name, setName] = useState(session?.name || defaultAddr?.fullName || '');
   const [email, setEmail] = useState(session?.email || '');
   const [phone, setPhone] = useState(session?.phone || defaultAddr?.phone || '');
@@ -391,58 +393,39 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
           billingAddress: fullShippingAddress,
           shippingMethod,
           paymentMethod,
-          subtotal,
-          shippingFee: deliveryFee,
-          taxAmount,
-          discountAmount: promoDiscount,
           couponCode: appliedPromo || '',
-          total,
           items,
         }),
       });
-      if (resp.ok) {
-        createdOrder = await resp.json();
+      const respData = await resp.json().catch(() => ({}));
+      if (!resp.ok || !respData?.trackingId) {
+        setSubmitting(false);
+        setFormError(respData.error || 'Could not place your order. Please verify your cart and details.');
+        return;
       }
+      createdOrder = respData as OrderRecord;
     } catch {
-      // fallback to local order record below
+      setSubmitting(false);
+      setFormError('Network error while submitting your order. Please try again.');
+      return;
     }
 
     const paymentLabelMap: Record<PaymentMethodId, string> = {
-      card: `Card •••• ${cardNumber.replace(/\D/g, '').slice(-4) || '4242'}`,
+      card: `Card •••• ${cardNumber.replace(/\D/g, '').slice(-4) || '••••'}`,
       cod: 'Cash on Delivery',
       jazzcash: 'JazzCash Wallet',
       easypaisa: 'Easypaisa Wallet',
       ibft: 'Meezan IBFT Transfer',
     };
 
-    const newOrder: OrderRecord = createdOrder
-      ? {
-          ...createdOrder,
-          items: createdOrder.items?.length ? createdOrder.items : [...items],
-          paymentMethod: createdOrder.paymentMethod || paymentLabelMap[paymentMethod],
-          subtotal: createdOrder.subtotal ?? subtotal,
-          shippingFee: createdOrder.shippingFee ?? deliveryFee,
-          discountAmount: createdOrder.discountAmount ?? promoDiscount,
-        }
-      : {
-          trackingId: `KM-${Math.floor(10000 + Math.random() * 89999)}`,
-          customerName: cleanName,
-          email: email.trim() || session?.email || '',
-          phone: cleanPhone,
-          address: fullShippingAddress,
-          total,
-          items: [...items],
-          createdAt: new Date().toLocaleDateString('en-PK', {
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric',
-          }),
-          statusStep: 1,
-          paymentMethod: paymentLabelMap[paymentMethod],
-          subtotal,
-          shippingFee: deliveryFee,
-          discountAmount: promoDiscount,
-        };
+    const newOrder: OrderRecord = {
+      ...createdOrder,
+      items: createdOrder.items?.length ? createdOrder.items : [...items],
+      paymentMethod: createdOrder.paymentMethod || paymentLabelMap[paymentMethod],
+      subtotal: createdOrder.subtotal ?? subtotal,
+      shippingFee: createdOrder.shippingFee ?? deliveryFee,
+      discountAmount: createdOrder.discountAmount ?? promoDiscount,
+    };
 
     setSubmitting(false);
     onOrderCreated(newOrder);
@@ -1163,7 +1146,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                                   type="text"
                                   value={cardNumber}
                                   onChange={(e) => setCardNumber(formatCardDisplay(e.target.value))}
-                                  placeholder="4242 4242 4242 4242"
+                                  placeholder="Enter 16-digit card number"
                                   className="w-full bg-transparent text-[14px] font-medium tracking-wide text-[#142314] placeholder-gray-300 focus:outline-none tabular-nums"
                                 />
                                 <span className="flex h-6 w-9 shrink-0 items-center justify-center rounded border border-gray-200 bg-[#FAF9F6] text-gray-500">

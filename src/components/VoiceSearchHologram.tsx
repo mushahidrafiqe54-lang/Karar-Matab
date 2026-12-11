@@ -6,8 +6,10 @@ import { Volume2 } from 'lucide-react';
 export function speakVoicePrompt(text: string) {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   try {
+    const cleanSpeech = text.replace(/\s*&\s*/g, ' and ').trim();
+    if (!cleanSpeech) return;
     window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
+    const utterance = new SpeechSynthesisUtterance(cleanSpeech);
     utterance.rate = 0.98;
     utterance.pitch = 1.04;
     utterance.volume = 0.95;
@@ -31,10 +33,15 @@ export function speakVoicePrompt(text: string) {
 
 interface VoiceGreetingHologramProps {
   open: boolean;
+  message?: string | null;
   onClose: () => void;
 }
 
-export const VoiceGreetingHologram: React.FC<VoiceGreetingHologramProps> = ({ open, onClose }) => {
+export const VoiceGreetingHologram: React.FC<VoiceGreetingHologramProps> = ({
+  open,
+  message,
+  onClose,
+}) => {
   if (typeof document === 'undefined') return null;
 
   return createPortal(
@@ -101,9 +108,9 @@ export const VoiceGreetingHologram: React.FC<VoiceGreetingHologramProps> = ({ op
             </div>
 
             {/* Spoken Prompt Pill */}
-            <div className="relative z-10 mt-3 inline-flex items-center gap-2 rounded-full border border-cyan-400/30 bg-[#0A2233]/90 px-4 py-1.5 text-xs font-semibold text-cyan-50 shadow-inner">
+            <div className="relative z-10 mt-3 inline-flex max-w-full items-center gap-2 rounded-full border border-cyan-400/30 bg-[#0A2233]/90 px-4 py-1.5 text-center text-xs font-semibold text-cyan-50 shadow-inner">
               <Volume2 className="h-3.5 w-3.5 text-cyan-300 animate-pulse shrink-0" />
-              <span>&ldquo;Hello sir, I can help you&rdquo;</span>
+              <span className="truncate">&ldquo;{message || 'Hello sir, I can help you'}&rdquo;</span>
             </div>
           </motion.div>
         </motion.div>

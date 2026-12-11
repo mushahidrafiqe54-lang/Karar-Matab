@@ -70,8 +70,8 @@ const METHOD_VISUALS: MethodVisual[] = [
     swatchGradient: 'linear-gradient(135deg, #312E81, #818CF8)',
     subtitle: (_phone, cardNumber, cardExpiry) => {
       const digits = (cardNumber || '').replace(/\D/g, '');
-      const last4 = digits.length >= 4 ? digits.slice(-4) : '4242';
-      return `Ends in ${last4} · ${cardExpiry || '08/28'}`;
+      const last4 = digits.length >= 4 ? digits.slice(-4) : '••••';
+      return cardExpiry ? `Ends in ${last4} · ${cardExpiry}` : `Ends in ${last4}`;
     },
   },
   {

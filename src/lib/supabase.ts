@@ -5,6 +5,7 @@ import type {
   StoreSettings,
   CouponRecord,
   CustomerReview,
+  StoreVideo,
 } from '../types/store';
 
 const supabaseUrl =
@@ -57,6 +58,24 @@ export async function supabaseGetSession() {
   return data.session;
 }
 
+export async function supabaseGetGoogleOAuthUrl(redirectTo: string): Promise<string> {
+  const { data, error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo,
+      skipBrowserRedirect: true,
+      queryParams: {
+        prompt: 'select_account',
+      },
+    },
+  });
+  if (error) throw error;
+  if (!data?.url) {
+    throw new Error('Could not generate Google sign-in URL.');
+  }
+  return data.url;
+}
+
 export async function supabaseResetPassword(email: string) {
   const redirectTo = typeof window !== 'undefined' ? window.location.origin : undefined;
   const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
@@ -102,7 +121,7 @@ function mapSupabaseProduct(row: Record<string, any>): StoreProduct {
     originalPrice: row.original_price != null ? Number(row.original_price) : undefined,
     stock: Number(row.stock ?? 0),
     lowStockThreshold: Number(row.low_stock_threshold ?? 8),
-    rating: Number(row.rating ?? 4.8),
+    rating: Number(row.rating ?? 0),
     reviews: Number(row.reviews_count ?? 0),
     image,
     gallery: gallery.length > 0 ? gallery : [image],
@@ -134,14 +153,19 @@ export async function supabaseFetchStorefront(): Promise<{
   settings: StoreSettings | null;
   coupons: CouponRecord[];
   reviews: CustomerReview[];
+  videos: StoreVideo[];
 } | null> {
   try {
-    const [productsRes, sectionsRes, settingsRes, couponsRes, reviewsRes] = await Promise.all([
+    const [productsRes, sectionsRes, settingsRes, couponsRes, reviewsRes, videosRes] = await Promise.all([
       supabase.from('products').select('*').order('created_at', { ascending: true }),
       supabase.from('homepage_sections').select('*').order('sort_order', { ascending: true }),
       supabase.from('store_settings').select('*').eq('id', 1).maybeSingle(),
       supabase.from('coupons').select('*').eq('active', true),
       supabase.from('reviews').select('*').order('id', { ascending: false }).limit(30),
+      supabase
+        .from('store_videos')
+        .select('id, title, caption, video_url, thumbnail_url, product_id, created_at')
+        .order('created_at', { ascending: false }),
     ]);
 
     if (productsRes.data && productsRes.data.length > 0) {
@@ -188,7 +212,21 @@ export async function supabaseFetchStorefront(): Promise<{
         createdAt: String(r.created_at),
       }));
 
-      return { products, sections, settings, coupons, reviews };
+      const videos: StoreVideo[] =
+        !videosRes.error && Array.isArray(videosRes.data)
+          ? videosRes.data.map((v: any) => ({
+              id: String(v.id),
+              title: String(v.title),
+              caption: v.caption ? String(v.caption) : undefined,
+              videoUrl: String(v.video_url),
+              thumbnailUrl: v.thumbnail_url ? String(v.thumbnail_url) : undefined,
+              productId: v.product_id ? String(v.product_id) : undefined,
+              productTitle: v.product_id ? titleMap.get(String(v.product_id)) : undefined,
+              createdAt: String(v.created_at || ''),
+            }))
+          : [];
+
+      return { products, sections, settings, coupons, reviews, videos };
     }
     return null;
   } catch (err) {

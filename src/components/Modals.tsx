@@ -37,6 +37,7 @@ interface TrackModalProps {
   orders: OrderRecord[];
   initialTrackingId?: string | null;
   isAdmin?: boolean;
+  authToken?: string;
   adminToken?: string;
   onOrderStatusUpdated?: (trackingId: string, statusStep: number) => void;
 }
@@ -55,11 +56,13 @@ export const TrackPackageModal: React.FC<TrackModalProps> = ({
   orders,
   initialTrackingId,
   isAdmin = false,
+  authToken,
   adminToken,
   onOrderStatusUpdated,
 }) => {
-  const [query, setQuery] = useState('KM-10428');
-  const [searchedId, setSearchedId] = useState('KM-10428');
+  const [query, setQuery] = useState('');
+  const [verifier, setVerifier] = useState('');
+  const [searchedId, setSearchedId] = useState('');
   const [remoteOrder, setRemoteOrder] = useState<OrderRecord | null>(null);
   const [lookupMsg, setLookupMsg] = useState<string | null>(null);
   const [isSearching, setIsSearching] = useState(false);
@@ -106,36 +109,62 @@ export const TrackPackageModal: React.FC<TrackModalProps> = ({
     ];
   };
 
-  const handleTrackSearch = async (targetId: string) => {
+  const handleTrackSearch = async (targetId: string, verifierOverride?: string) => {
     const clean = targetId.trim().replace(/^#/, '').toUpperCase();
     const base = normalizeBaseId(clean);
     const suffixStep = parseTrackSuffixStep(clean);
+    const matchingLocal = orders.find((o) => normalizeBaseId(o.trackingId) === base);
+    const effectiveVerifier = (
+      verifierOverride !== undefined
+        ? verifierOverride
+        : verifier.trim() || matchingLocal?.phone || matchingLocal?.email || ''
+    ).trim();
+
     setSearchedId(clean);
     setLookupMsg(null);
     setEmailStatus(null);
     setAdminStepStatus(null);
     setPreviewStep(suffixStep);
     setSelectedTrackSlot(suffixStep);
+
     if (!base) {
       setRemoteOrder(null);
-      setLookupMsg('Please enter a Tracking ID (e.g. KM-10428).');
+      setLookupMsg('Please enter your Tracking ID (e.g. KM-8F3A19C04B2D7E11).');
+      return;
+    }
+
+    if (!authToken && !effectiveVerifier) {
+      setRemoteOrder(null);
+      if (!matchingLocal) {
+        setLookupMsg('Please also enter the phone number or email used on this order to verify your identity.');
+      }
       return;
     }
 
     setIsSearching(true);
     try {
-      const resp = await fetch(`/api/orders/track/${encodeURIComponent(base)}`, {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (authToken) {
+        headers.Authorization = `Bearer ${authToken}`;
+      }
+      const resp = await fetch('/api/orders/track', {
+        method: 'POST',
         cache: 'no-store',
+        headers,
+        body: JSON.stringify({ trackingId: base, verifier: effectiveVerifier }),
       });
       if (resp.ok) {
         const data = await resp.json();
         setRemoteOrder(data);
         setLookupMsg(null);
       } else {
+        const errData = await resp.json().catch(() => ({}));
         setRemoteOrder(null);
         const hasLocal = orders.some((o) => normalizeBaseId(o.trackingId) === base);
         if (!hasLocal) {
-          setLookupMsg(`No matching order found for "${clean}".`);
+          setLookupMsg(
+            errData.error || `No matching verified order found for "${clean}".`
+          );
         }
       }
     } catch {
@@ -157,9 +186,22 @@ export const TrackPackageModal: React.FC<TrackModalProps> = ({
       setSelectedTrackSlot(null);
       return;
     }
-    const initialId = initialTrackingId || orders[0]?.trackingId || 'KM-10428';
-    setQuery(initialId);
-    handleTrackSearch(initialId);
+    const initialId = initialTrackingId || orders[0]?.trackingId || '';
+    if (initialId) {
+      const matched = orders.find(
+        (o) => normalizeBaseId(o.trackingId) === normalizeBaseId(initialId)
+      );
+      const initVerifier = matched?.phone || matched?.email || '';
+      setQuery(initialId);
+      setVerifier(initVerifier);
+      handleTrackSearch(initialId, initVerifier);
+    } else {
+      setQuery('');
+      setVerifier('');
+      setSearchedId('');
+      setRemoteOrder(null);
+      setLookupMsg(null);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, initialTrackingId]);
 
@@ -272,16 +314,26 @@ export const TrackPackageModal: React.FC<TrackModalProps> = ({
 
   const handleSendOrderMessage = async () => {
     if (!matchedOrder || sendingEmail) return;
-    const customerEmail = (matchedOrder.email || '').trim();
-    const customerPhone = (matchedOrder.phone || '').trim();
+    const customerEmail = (
+      matchedOrder.email ||
+      (verifier.includes('@') ? verifier.trim() : '')
+    ).trim();
+    const customerPhone = (
+      matchedOrder.phone ||
+      (!verifier.includes('@') ? verifier.trim() : '')
+    ).trim();
     const cleanMsg = `Assalam-o-Alaikum Karar Matab, please share a delivery update & receipt copy for Order ${matchedOrder.trackingId}.`;
 
     setSendingEmail(true);
     setEmailStatus(null);
     try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (authToken) {
+        headers.Authorization = `Bearer ${authToken}`;
+      }
       const resp = await fetch('/api/orders/track/message', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           trackingId: matchedOrder.trackingId,
           senderName: matchedOrder.customerName,
@@ -289,9 +341,6 @@ export const TrackPackageModal: React.FC<TrackModalProps> = ({
           senderPhone: customerPhone,
           message: cleanMsg,
           sendReceipt: true,
-          total: matchedOrder.total,
-          statusStep: activeStep,
-          items: orderItems,
         }),
       });
       const data = await resp.json().catch(() => ({}));
@@ -372,30 +421,45 @@ export const TrackPackageModal: React.FC<TrackModalProps> = ({
                     e.preventDefault();
                     handleTrackSearch(query);
                   }}
-                  className="flex gap-2"
+                  className="space-y-2"
                 >
-                  <input
-                    type="text"
-                    value={query}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setQuery(val);
-                      if (!val.trim()) {
-                        setRemoteOrder(null);
-                        setSearchedId('');
-                        setLookupMsg(null);
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={query}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setQuery(val);
+                        if (!val.trim()) {
+                          setRemoteOrder(null);
+                          setSearchedId('');
+                          setLookupMsg(null);
+                        }
+                      }}
+                      placeholder="Enter Tracking ID (e.g. KM-8F3A19C04B2D7E11)"
+                      className="flex-1 rounded-xl border border-gray-300 dark:border-emerald-800 dark:bg-[#06140A] dark:text-white px-3.5 py-2 text-xs sm:text-sm focus:border-[#0AA725] focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={isSearching}
+                      className="rounded-xl bg-[#0AA725] px-4 py-2 text-xs sm:text-sm font-bold text-white hover:bg-[#098d20] disabled:opacity-60 transition-colors cursor-pointer"
+                    >
+                      {isSearching ? 'Tracking...' : 'Track'}
+                    </button>
+                  </div>
+                  {!canControlSteps && (
+                    <input
+                      type="text"
+                      value={verifier}
+                      onChange={(e) => setVerifier(e.target.value)}
+                      placeholder={
+                        authToken
+                          ? 'Checkout phone or email (only needed for guest orders)'
+                          : 'Phone number or email used at checkout (required)'
                       }
-                    }}
-                    placeholder="Enter Tracking ID (e.g. KM-10428)"
-                    className="flex-1 rounded-xl border border-gray-300 dark:border-emerald-800 dark:bg-[#06140A] dark:text-white px-3.5 py-2 text-xs sm:text-sm focus:border-[#0AA725] focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    disabled={isSearching}
-                    className="rounded-xl bg-[#0AA725] px-4 py-2 text-xs sm:text-sm font-bold text-white hover:bg-[#098d20] disabled:opacity-60 transition-colors cursor-pointer"
-                  >
-                    {isSearching ? 'Tracking...' : 'Track'}
-                  </button>
+                      className="w-full rounded-xl border border-gray-300 dark:border-emerald-800 dark:bg-[#06140A] dark:text-white px-3.5 py-2 text-xs focus:border-[#0AA725] focus:outline-none"
+                    />
+                  )}
                 </form>
 
                 {orders.length > 0 && (
@@ -406,8 +470,10 @@ export const TrackPackageModal: React.FC<TrackModalProps> = ({
                         key={o.trackingId}
                         type="button"
                         onClick={() => {
+                          const v = o.phone || o.email || '';
                           setQuery(o.trackingId);
-                          handleTrackSearch(o.trackingId);
+                          setVerifier(v);
+                          handleTrackSearch(o.trackingId, v);
                         }}
                         className={`rounded-full px-2 py-0.5 font-semibold transition-colors cursor-pointer ${
                           matchedOrder &&
@@ -905,7 +971,7 @@ export const TrackPackageModal: React.FC<TrackModalProps> = ({
                 </div>
               ) : (
                 <div className="rounded-2xl border border-gray-200 dark:border-emerald-900 bg-[#F9FBF9] dark:bg-[#06140A] p-6 text-center text-xs text-gray-500">
-                  Enter your Tracking ID above (e.g. <strong>KM-10428</strong>) to view live delivery progress.
+                  Enter your Tracking ID above to view live delivery progress.
                 </div>
               )}
             </div>
@@ -918,26 +984,30 @@ export const TrackPackageModal: React.FC<TrackModalProps> = ({
 
 interface BasketBuilderModalProps {
   basket: BasketItem | null;
+  products?: StoreProduct[];
   onClose: () => void;
-  onAddBasket: (basketTitle: string, price: number, image: string) => void;
+  onAddBasket: (basketTitle: string, price: number, image: string, bundleItemIds: string[]) => void;
 }
 
 export const BasketBuilderModal: React.FC<BasketBuilderModalProps> = ({
   basket,
+  products,
   onClose,
   onAddBasket,
 }) => {
+  const catalog = products && products.length > 0 ? products : ALL_PRODUCTS;
   const [selectedIds, setSelectedIds] = useState<string[]>(
-    basket?.defaultItems || ['best-1', 'best-2', 'best-6']
+    basket?.defaultItems || catalog.slice(0, 3).map((p) => p.id)
   );
 
   React.useEffect(() => {
     if (basket) {
-      setSelectedIds(basket.defaultItems);
+      const validDefaults = basket.defaultItems.filter((id) => catalog.some((p) => p.id === id));
+      setSelectedIds(validDefaults.length > 0 ? validDefaults : catalog.slice(0, 3).map((p) => p.id));
     }
-  }, [basket]);
+  }, [basket, catalog]);
 
-  const selectableProducts = ALL_PRODUCTS.slice(0, 9);
+  const selectableProducts = catalog.slice(0, 9);
 
   const toggleProduct = (id: string) => {
     if (selectedIds.includes(id)) {
@@ -948,7 +1018,7 @@ export const BasketBuilderModal: React.FC<BasketBuilderModalProps> = ({
   };
 
   const rawTotal = selectedIds.reduce((sum, id) => {
-    const p = ALL_PRODUCTS.find((item) => item.id === id);
+    const p = catalog.find((item) => item.id === id);
     return sum + (p ? p.price : 0);
   }, 0);
   const discountedTotal = Math.round(rawTotal * 0.8);
@@ -1042,10 +1112,10 @@ export const BasketBuilderModal: React.FC<BasketBuilderModalProps> = ({
             disabled={selectedIds.length !== 3}
             onClick={() => {
               const chosenNames = selectedIds
-                .map((id) => ALL_PRODUCTS.find((p) => p.id === id)?.title)
+                .map((id) => catalog.find((p) => p.id === id)?.title)
                 .filter(Boolean)
                 .join(' + ');
-              onAddBasket(`${basket.title}: ${chosenNames}`, discountedTotal, basket.image);
+              onAddBasket(`${basket.title}: ${chosenNames}`, discountedTotal, basket.image, selectedIds);
               onClose();
             }}
             className="rounded-md bg-[#034312] px-5 py-2 text-sm font-bold text-white hover:bg-[#055b1a] disabled:cursor-not-allowed disabled:opacity-50"
@@ -1081,6 +1151,7 @@ interface ProductQuickViewProps {
   onAddToCart: (
     item: {
       id: string;
+      productId?: string;
       title: string;
       price: number;
       image: string;
@@ -1507,16 +1578,23 @@ export const ProductQuickViewModal: React.FC<ProductQuickViewProps> = ({
 
                   {/* Rating & Stock */}
                   <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                    <div className="flex text-[#F5B400]">
+                    <div className="flex">
                       {Array.from({ length: 5 }).map((_, i) => (
-                        <Star key={i} className="h-3.5 w-3.5 fill-current" />
+                        <Star
+                          key={i}
+                          className={`h-3.5 w-3.5 ${
+                            product.reviews > 0 && i < Math.round(product.rating)
+                              ? 'fill-current text-[#F5B400]'
+                              : 'text-gray-300 dark:text-emerald-800'
+                          }`}
+                        />
                       ))}
                     </div>
                     <span className="font-bold text-[#142314] dark:text-white tabular-nums">
-                      {product.rating}
+                      {product.reviews > 0 ? product.rating.toFixed(1) : 'New'}
                     </span>
                     <span className="text-gray-500 dark:text-emerald-200/70 tabular-nums">
-                      ({product.reviews} reviews)
+                      ({product.reviews} {product.reviews === 1 ? 'review' : 'reviews'})
                     </span>
                     <span className="text-gray-300">·</span>
                     <span
@@ -1797,6 +1875,7 @@ export const ProductQuickViewModal: React.FC<ProductQuickViewProps> = ({
                       onAddToCart(
                         {
                           id: `${product.id}-${packSize}-${variant}`,
+                          productId: product.id,
                           title: product.title,
                           price: unitPrice,
                           image: product.image,
@@ -1857,6 +1936,7 @@ export const ProductQuickViewModal: React.FC<ProductQuickViewProps> = ({
                         onAddToCart(
                           {
                             id: `${product.id}-${packSize}-${variant}`,
+                            productId: product.id,
                             title: product.title,
                             price: unitPrice,
                             image: product.image,

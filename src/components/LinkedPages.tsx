@@ -46,7 +46,10 @@ interface LinkedPageViewProps {
   products?: StoreProduct[];
   settings?: StoreSettings;
   onNavigate: (route: PageRoute) => void;
-  onAddToCart: (item: { id: string; title: string; price: number; image: string }, openCart?: boolean) => void;
+  onAddToCart: (
+    item: { id: string; title: string; price: number; image: string; bundleItemIds?: string[] },
+    openCart?: boolean
+  ) => void;
   onQuickView: (product: ProductItem | StoreProduct) => void;
 }
 
@@ -159,13 +162,20 @@ const ProductGridCard: React.FC<{
       </button>
       <p className="mt-1 line-clamp-2 text-xs text-gray-600 dark:text-emerald-100/75">{product.description}</p>
       <div className="mt-2 flex items-center gap-1">
-        <div className="flex text-[#F5B400]">
+        <div className="flex">
           {Array.from({ length: 5 }).map((_, i) => (
-            <Star key={i} className="h-3 w-3 fill-current" />
+            <Star
+              key={i}
+              className={`h-3 w-3 ${
+                product.reviews > 0 && i < Math.round(product.rating)
+                  ? 'fill-current text-[#F5B400]'
+                  : 'text-gray-300 dark:text-emerald-800'
+              }`}
+            />
           ))}
         </div>
         <span className="text-xs font-semibold text-gray-600 dark:text-emerald-100/80 tabular-nums">
-          {product.rating} ({product.reviews})
+          {product.reviews > 0 ? `${product.rating.toFixed(1)} (${product.reviews})` : 'No reviews yet'}
         </span>
       </div>
       <div className="mt-2 flex items-baseline gap-2">
@@ -216,11 +226,11 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
     symptoms: '',
   });
   const [consultSubmitted, setConsultSubmitted] = useState<string | null>(null);
-  const [selectedBasketItems, setSelectedBasketItems] = useState<string[]>([
-    'best-1',
-    'best-2',
-    'best-6',
-  ]);
+  const [consultSubmitting, setConsultSubmitting] = useState(false);
+  const [consultError, setConsultError] = useState<string | null>(null);
+  const [selectedBasketItems, setSelectedBasketItems] = useState<string[]>(() =>
+    catalogList.slice(0, 3).map((p) => p.id)
+  );
   const [expandedBlogId, setExpandedBlogId] = useState<string>(BLOG_ARTICLES[0].id);
 
   const BackBar = ({ breadcrumb }: { breadcrumb: string }) => (
@@ -449,6 +459,10 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
   // 2. Nav Bar Dedicated Pages
   if (route.type === 'nav') {
     if (route.pageId === 'herbal-remedies') {
+      const remedyProducts = catalogList.filter(
+        (p) => !p.id.startsWith('bundle-') && !p.id.startsWith('super-')
+      );
+      const displayRemedies = remedyProducts.length > 0 ? remedyProducts : catalogList;
       return (
         <div className="bg-white pb-12">
           <BackBar breadcrumb="Herbal Remedies [HOT]" />
@@ -466,10 +480,11 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
             </div>
           </div>
           <div className="mx-auto max-w-[1040px] px-4 pt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {[...BESTSELLERS, ...SUPER_DEALS].map((prod) => (
+            {displayRemedies.map((prod) => (
               <ProductGridCard
                 key={prod.id}
                 product={prod}
+                currency={currency}
                 onAddToCart={onAddToCart}
                 onQuickView={onQuickView}
               />
@@ -480,7 +495,8 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
     }
 
     if (route.pageId === 'jari-bootiyan') {
-      const rawHerbs = [...BUY_5_ITEMS, ...BUY_AGAIN_ITEMS, BESTSELLERS[0], BESTSELLERS[1]];
+      const rawHerbs = catalogList.filter((p) => p.category === 'herbs' || p.category === 'oils');
+      const displayHerbs = rawHerbs.length > 0 ? rawHerbs : [...BUY_5_ITEMS, ...BUY_AGAIN_ITEMS];
       return (
         <div className="bg-white pb-12">
           <BackBar breadcrumb="Jari Bootiyan [NEW]" />
@@ -501,10 +517,11 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
             </div>
           </div>
           <div className="mx-auto max-w-[1040px] px-4 pt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {rawHerbs.map((prod) => (
+            {displayHerbs.map((prod) => (
               <ProductGridCard
                 key={prod.id}
                 product={prod}
+                currency={currency}
                 onAddToCart={onAddToCart}
                 onQuickView={onQuickView}
               />
@@ -515,7 +532,7 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
     }
 
     if (route.pageId === 'custom-baskets') {
-      const selectable = ALL_PRODUCTS.slice(0, 9);
+      const selectable = catalogList.slice(0, 9);
       const toggleItem = (id: string) => {
         if (selectedBasketItems.includes(id)) {
           setSelectedBasketItems(selectedBasketItems.filter((x) => x !== id));
@@ -524,7 +541,7 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
         }
       };
       const rawTotal = selectedBasketItems.reduce((sum, id) => {
-        const found = ALL_PRODUCTS.find((p) => p.id === id);
+        const found = catalogList.find((p) => p.id === id);
         return sum + (found ? found.price : 0);
       }, 0);
       const finalPrice = Math.round(rawTotal * 0.8);
@@ -603,7 +620,7 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
                     disabled={selectedBasketItems.length !== 3}
                     onClick={() => {
                       const names = selectedBasketItems
-                        .map((id) => ALL_PRODUCTS.find((p) => p.id === id)?.title)
+                        .map((id) => catalogList.find((p) => p.id === id)?.title)
                         .filter(Boolean)
                         .join(' + ');
                       onAddToCart(
@@ -612,6 +629,7 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
                           title: `Custom 3-Item Basket: ${names}`,
                           price: finalPrice,
                           image: CUSTOM_BASKETS[0].image,
+                          bundleItemIds: selectedBasketItems,
                         },
                         true
                       );
@@ -660,6 +678,17 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
     }
 
     if (route.pageId === 'combo-deals') {
+      const liveComboProducts = catalogList.filter(
+        (p) =>
+          p.id.startsWith('bundle-') ||
+          p.id.startsWith('super-') ||
+          (p as StoreProduct).isSpecialOffer ||
+          (p as StoreProduct).isFlashSale
+      );
+      const displayCombos =
+        liveComboProducts.length > 0
+          ? liveComboProducts
+          : [...BUNDLE_DEALS, ...SUPER_DEALS, ...BUY_5_ITEMS];
       return (
         <div className="bg-[#FEF4D2]/50 pb-12">
           <BackBar breadcrumb="Combo Deals [SAVE 30%]" />
@@ -677,10 +706,11 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
             </div>
           </div>
           <div className="mx-auto max-w-[1040px] px-4 pt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {[...BUNDLE_DEALS, ...SUPER_DEALS, ...BUY_5_ITEMS].map((prod) => (
+            {displayCombos.map((prod) => (
               <ProductGridCard
                 key={prod.id}
                 product={prod}
+                currency={currency}
                 onAddToCart={onAddToCart}
                 onQuickView={onQuickView}
               />
@@ -731,16 +761,39 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
               </div>
             ) : (
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
-                  setConsultSubmitted(`HKM-${Math.floor(1000 + Math.random() * 8999)}`);
-                  setConsultForm({ name: '', phone: '', concern: 'Piles & Gut Care', symptoms: '' });
+                  setConsultError(null);
+                  setConsultSubmitting(true);
+                  try {
+                    const resp = await fetch('/api/consultations', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify(consultForm),
+                    });
+                    const data = await resp.json().catch(() => ({}));
+                    if (!resp.ok) {
+                      setConsultError(data.error || 'Could not submit consultation request.');
+                      return;
+                    }
+                    setConsultSubmitted(data.referenceId || 'HKM-RECEIVED');
+                    setConsultForm({ name: '', phone: '', concern: 'Piles & Gut Care', symptoms: '' });
+                  } catch {
+                    setConsultError('Network error while submitting request. Please try again.');
+                  } finally {
+                    setConsultSubmitting(false);
+                  }
                 }}
                 className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm space-y-4"
               >
                 <h2 className="text-lg font-extrabold text-[#023F12]">
                   Request Free Hakeem Callback
                 </h2>
+                {consultError && (
+                  <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700">
+                    {consultError}
+                  </p>
+                )}
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
                     <label className="block text-xs font-bold text-gray-700">Your Name</label>

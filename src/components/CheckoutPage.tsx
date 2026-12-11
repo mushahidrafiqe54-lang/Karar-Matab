@@ -145,6 +145,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
 
   const handlePlaceOrder = async (methodOverride?: PaymentMethodId) => {
     const activeMethod = methodOverride || paymentMethod;
+    setPaymentError(null);
     setSubmittingOrder(true);
     const shippingFull = `${address1.trim()}${address2 ? `, ${address2.trim()}` : ''}, ${city.trim() || 'Lahore'}, ${province}`;
     const billingFull = sameBilling
@@ -159,57 +160,40 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
         method: 'POST',
         headers,
         body: JSON.stringify({
-          customerName: fullName.trim() || 'Guest Customer',
+          customerName: fullName.trim() || 'Valued Customer',
           email: email.trim(),
-          phone: phone.trim() || paymentPhone.trim() || '0300-0000000',
+          phone: phone.trim() || paymentPhone.trim(),
           shippingAddress: shippingFull,
           billingAddress: billingFull,
           shippingMethod,
           paymentMethod: activeMethod,
-          subtotal,
-          shippingFee,
-          taxAmount,
-          discountAmount: promoDiscount,
           couponCode: appliedPromo || '',
-          total,
           items,
         }),
       });
-      if (resp.ok) {
-        createdOrder = await resp.json();
+      const respData = await resp.json().catch(() => ({}));
+      if (!resp.ok || !respData?.trackingId) {
+        setPaymentModalOpen(false);
+        setSubmittingOrder(false);
+        setPaymentError(respData.error || 'Could not place your order. Please verify your cart and details.');
+        return;
       }
+      createdOrder = respData as OrderRecord;
     } catch {
-      // fallback to local order record
+      setPaymentModalOpen(false);
+      setSubmittingOrder(false);
+      setPaymentError('Network error while submitting your order. Please try again.');
+      return;
     }
 
-    const newOrder: OrderRecord = createdOrder
-      ? {
-          ...createdOrder,
-          items: createdOrder.items?.length ? createdOrder.items : [...items],
-          paymentMethod: createdOrder.paymentMethod || activeMethod,
-          subtotal: createdOrder.subtotal ?? subtotal,
-          shippingFee: createdOrder.shippingFee ?? shippingFee,
-          discountAmount: createdOrder.discountAmount ?? promoDiscount,
-        }
-      : {
-          trackingId: `KM-${Math.floor(10000 + Math.random() * 89999)}`,
-          customerName: fullName.trim() || 'Guest Customer',
-          email: email.trim(),
-          phone: phone.trim() || paymentPhone.trim() || '0300-0000000',
-          address: shippingFull,
-          total,
-          items: [...items],
-          createdAt: new Date().toLocaleDateString('en-PK', {
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric',
-          }),
-          statusStep: 1,
-          paymentMethod: activeMethod,
-          subtotal,
-          shippingFee,
-          discountAmount: promoDiscount,
-        };
+    const newOrder: OrderRecord = {
+      ...createdOrder,
+      items: createdOrder.items?.length ? createdOrder.items : [...items],
+      paymentMethod: createdOrder.paymentMethod || activeMethod,
+      subtotal: createdOrder.subtotal ?? subtotal,
+      shippingFee: createdOrder.shippingFee ?? shippingFee,
+      discountAmount: createdOrder.discountAmount ?? promoDiscount,
+    };
 
     setPaymentModalOpen(false);
     onOrderCreated(newOrder);
@@ -227,7 +211,8 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
       ibft: 'Paid via Bank Transfer',
       card: 'Paid by card',
     };
-    const receiptPaymentLabel = paymentTextMap[paymentMethod] || 'Cash on Delivery';
+    const resolvedMethodKey = String(placedOrder.paymentMethod || paymentMethod).toLowerCase() as PaymentMethodId;
+    const receiptPaymentLabel = paymentTextMap[resolvedMethodKey] || placedOrder.paymentMethod || 'Cash on Delivery';
 
     return (
       <div className="bg-white pb-14">
@@ -1191,6 +1176,12 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                     </div>
                   )}
                 </div>
+
+                {paymentError && (
+                  <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700">
+                    {paymentError}
+                  </p>
+                )}
 
                 <div className="flex gap-3 pt-2">
                   <button

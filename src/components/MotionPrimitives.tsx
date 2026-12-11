@@ -412,11 +412,13 @@ export const StaggerGrid: React.FC<{
   children: React.ReactNode;
   className?: string;
   stagger?: number;
-}> = ({ children, className = '', stagger = 0.055 }) => (
+  viewportOnce?: boolean;
+  viewportAmount?: number;
+}> = ({ children, className = '', stagger = 0.055, viewportOnce = true, viewportAmount = 0.08 }) => (
   <motion.div
     initial="hidden"
     whileInView="visible"
-    viewport={{ once: true, amount: 0.08 }}
+    viewport={{ once: viewportOnce, amount: viewportAmount }}
     variants={{
       hidden: {},
       visible: {
@@ -431,19 +433,24 @@ export const StaggerGrid: React.FC<{
   </motion.div>
 );
 
-export const StaggerItem: React.FC<HTMLMotionProps<'div'>> = ({
+export const StaggerItem: React.FC<
+  HTMLMotionProps<'div'> & { initialY?: number; initialScale?: number; duration?: number }
+> = ({
   children,
   className = '',
+  initialY = 18,
+  initialScale = 0.98,
+  duration = 0.45,
   ...rest
 }) => (
   <motion.div
     variants={{
-      hidden: { opacity: 0, y: 18, scale: 0.98 },
+      hidden: { opacity: 0, y: initialY, scale: initialScale },
       visible: {
         opacity: 1,
         y: 0,
         scale: 1,
-        transition: { duration: 0.45, ease: EASE_OUT_EXPO },
+        transition: { duration, ease: EASE_OUT_EXPO },
       },
     }}
     className={className}

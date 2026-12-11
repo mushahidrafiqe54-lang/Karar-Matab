@@ -133,6 +133,8 @@ interface DatabaseState {
     phone: string;
     password_hash: string;
     role: string;
+    reset_token_hash?: string;
+    reset_expires_at?: number;
     created_at: string;
   }>;
   sessions: Array<{
@@ -242,6 +244,17 @@ interface DatabaseState {
     product_id: string;
     created_at: string;
   }>;
+  consultations: Array<{
+    id: number;
+    user_id: number | null;
+    patient_name: string;
+    phone: string;
+    email: string;
+    age_city: string;
+    concern: string;
+    status: string;
+    created_at: string;
+  }>;
 }
 
 const DEFAULT_STATE: DatabaseState = {
@@ -249,7 +262,7 @@ const DEFAULT_STATE: DatabaseState = {
   sessions: [],
   admin_config: {
     id: 1,
-    admin_email: 'abdullahwev6@email.com',
+    admin_email: '',
     passcode_hash: '',
     claimed_at: '',
     reset_token_hash: '',
@@ -291,38 +304,9 @@ const DEFAULT_STATE: DatabaseState = {
   ],
   addresses: [],
   videos: [],
-  orders: [
-    {
-      id: 1,
-      tracking_id: 'KM-10428',
-      user_id: null,
-      customer_name: 'Usman Tariq',
-      email: 'usman@example.com',
-      phone: '0321-5550192',
-      shipping_address: '42-C Model Town, Lahore, Punjab',
-      billing_address: '42-C Model Town, Lahore, Punjab',
-      shipping_method: 'standard',
-      payment_method: 'cod',
-      subtotal: 2999,
-      shipping_fee: 0,
-      tax_amount: 0,
-      discount_amount: 0,
-      coupon_code: '',
-      total: 2999,
-      items_json: JSON.stringify([
-        { id: 'bundle-1', title: 'Immunity & Digestion Trio Pack', price: 1999, image: '/assets/extracted/bundle_1.png', quantity: 1 },
-        { id: 'buy5-1', title: 'Majoon-e-Shabab Pack', price: 1000, image: '/assets/extracted/buy5_1.png', quantity: 1 },
-      ]),
-      status_step: 2,
-      created_at: 'Nov 29, 2026',
-    },
-  ],
-  reviews: [
-    { id: 1, product_id: 'super-1', user_name: 'Hafiz Usman', rating: 5, comment: 'Joshanda syrup worked wonderfully for seasonal throat soreness within 2 days.', verified: 1, created_at: 'Nov 28, 2026' },
-    { id: 2, product_id: 'best-2', user_name: 'Ayesha Siddiqui', rating: 5, comment: 'Digestive Plus powder relieved post-meal bloating without any harsh side effects.', verified: 1, created_at: 'Nov 27, 2026' },
-    { id: 3, product_id: 'best-3', user_name: 'Tariq Mahmood', rating: 5, comment: 'My parents use Joint Care capsules daily—great flexibility and fast COD delivery.', verified: 1, created_at: 'Nov 25, 2026' },
-    { id: 4, product_id: 'super-2', user_name: 'Sanaullah Khan', rating: 5, comment: 'Pure Sidr & Herbal Majoon tastes authentic and boosts morning stamina.', verified: 1, created_at: 'Nov 24, 2026' },
-  ],
+  consultations: [],
+  orders: [],
+  reviews: [],
   wishlist: [],
   carts: [],
   newsletter: [],
@@ -343,8 +327,8 @@ const SEED_PRODUCTS: ProductRow[] = [
     original_price: 1000,
     stock: 34,
     low_stock_threshold: 8,
-    rating: 4.5,
-    reviews_count: 500,
+    rating: 0,
+    reviews_count: 0,
     image: '/assets/extracted/best_1.png',
     gallery_json: JSON.stringify(['/assets/extracted/best_1.png', '/assets/extracted/super_1.png', '/assets/extracted/best_6.png']),
     video_url: '',
@@ -373,8 +357,8 @@ const SEED_PRODUCTS: ProductRow[] = [
     original_price: 1500,
     stock: 28,
     low_stock_threshold: 8,
-    rating: 4.5,
-    reviews_count: 627,
+    rating: 0,
+    reviews_count: 0,
     image: '/assets/extracted/best_2.png',
     gallery_json: JSON.stringify(['/assets/extracted/best_2.png', '/assets/extracted/buy5_3.png', '/assets/extracted/buyagain_3.png']),
     video_url: '',
@@ -403,8 +387,8 @@ const SEED_PRODUCTS: ProductRow[] = [
     original_price: 1000,
     stock: 6,
     low_stock_threshold: 8,
-    rating: 4.5,
-    reviews_count: 567,
+    rating: 0,
+    reviews_count: 0,
     image: '/assets/extracted/best_3.png',
     gallery_json: JSON.stringify(['/assets/extracted/best_3.png', '/assets/extracted/best_4.png', '/assets/extracted/super_3.png']),
     video_url: '',
@@ -433,8 +417,8 @@ const SEED_PRODUCTS: ProductRow[] = [
     original_price: 1100,
     stock: 19,
     low_stock_threshold: 8,
-    rating: 4.5,
-    reviews_count: 589,
+    rating: 0,
+    reviews_count: 0,
     image: '/assets/extracted/best_4.png',
     gallery_json: JSON.stringify(['/assets/extracted/best_4.png', '/assets/extracted/best_3.png', '/assets/extracted/super_3.png']),
     video_url: '',
@@ -463,8 +447,8 @@ const SEED_PRODUCTS: ProductRow[] = [
     original_price: 1100,
     stock: 5,
     low_stock_threshold: 8,
-    rating: 4.5,
-    reviews_count: 215,
+    rating: 0,
+    reviews_count: 0,
     image: '/assets/extracted/best_5.png',
     gallery_json: JSON.stringify(['/assets/extracted/best_5.png', '/assets/extracted/buyagain_1.png']),
     video_url: '',
@@ -493,8 +477,8 @@ const SEED_PRODUCTS: ProductRow[] = [
     original_price: 1500,
     stock: 42,
     low_stock_threshold: 8,
-    rating: 4.5,
-    reviews_count: 920,
+    rating: 0,
+    reviews_count: 0,
     image: '/assets/extracted/best_6.png',
     gallery_json: JSON.stringify(['/assets/extracted/best_6.png', '/assets/extracted/super_1.png', '/assets/extracted/buyagain_2.png']),
     video_url: '',
@@ -523,8 +507,8 @@ const SEED_PRODUCTS: ProductRow[] = [
     original_price: 1499,
     stock: 22,
     low_stock_threshold: 8,
-    rating: 4.8,
-    reviews_count: 410,
+    rating: 0,
+    reviews_count: 0,
     image: '/assets/extracted/super_1.png',
     gallery_json: JSON.stringify(['/assets/extracted/super_1.png', '/assets/extracted/best_1.png', '/assets/extracted/best_6.png']),
     video_url: '',
@@ -553,8 +537,8 @@ const SEED_PRODUCTS: ProductRow[] = [
     original_price: 1000,
     stock: 30,
     low_stock_threshold: 8,
-    rating: 4.9,
-    reviews_count: 328,
+    rating: 0,
+    reviews_count: 0,
     image: '/assets/extracted/super_2.png',
     gallery_json: JSON.stringify(['/assets/extracted/super_2.png', '/assets/extracted/buyagain_2.png']),
     video_url: '',
@@ -583,8 +567,8 @@ const SEED_PRODUCTS: ProductRow[] = [
     original_price: 1999,
     stock: 15,
     low_stock_threshold: 8,
-    rating: 4.7,
-    reviews_count: 276,
+    rating: 0,
+    reviews_count: 0,
     image: '/assets/extracted/super_3.png',
     gallery_json: JSON.stringify(['/assets/extracted/super_3.png', '/assets/extracted/best_3.png']),
     video_url: '',
@@ -613,8 +597,8 @@ const SEED_PRODUCTS: ProductRow[] = [
     original_price: 2800,
     stock: 18,
     low_stock_threshold: 8,
-    rating: 5.0,
-    reviews_count: 184,
+    rating: 0,
+    reviews_count: 0,
     image: '/assets/extracted/bundle_1.png',
     gallery_json: JSON.stringify(['/assets/extracted/bundle_1.png', '/assets/extracted/bundle_2.png', '/assets/extracted/bundle_3.png']),
     video_url: '',
@@ -643,8 +627,8 @@ const SEED_PRODUCTS: ProductRow[] = [
     original_price: 2750,
     stock: 22,
     low_stock_threshold: 8,
-    rating: 4.9,
-    reviews_count: 212,
+    rating: 0,
+    reviews_count: 0,
     image: '/assets/extracted/bundle_2.png',
     gallery_json: JSON.stringify(['/assets/extracted/bundle_2.png', '/assets/extracted/bundle_1.png', '/assets/extracted/super_1.png']),
     video_url: '',
@@ -673,8 +657,8 @@ const SEED_PRODUCTS: ProductRow[] = [
     original_price: 2650,
     stock: 14,
     low_stock_threshold: 8,
-    rating: 4.8,
-    reviews_count: 159,
+    rating: 0,
+    reviews_count: 0,
     image: '/assets/extracted/bundle_3.png',
     gallery_json: JSON.stringify(['/assets/extracted/bundle_3.png', '/assets/extracted/bundle_1.png']),
     video_url: '',
@@ -703,8 +687,8 @@ const SEED_PRODUCTS: ProductRow[] = [
     original_price: 1250,
     stock: 25,
     low_stock_threshold: 8,
-    rating: 4.7,
-    reviews_count: 145,
+    rating: 0,
+    reviews_count: 0,
     image: '/assets/extracted/buy5_1.png',
     gallery_json: JSON.stringify(['/assets/extracted/buy5_1.png']),
     video_url: '',
@@ -733,8 +717,8 @@ const SEED_PRODUCTS: ProductRow[] = [
     original_price: 1200,
     stock: 31,
     low_stock_threshold: 8,
-    rating: 4.8,
-    reviews_count: 198,
+    rating: 0,
+    reviews_count: 0,
     image: '/assets/extracted/buy5_2.png',
     gallery_json: JSON.stringify(['/assets/extracted/buy5_2.png']),
     video_url: '',
@@ -763,8 +747,8 @@ const SEED_PRODUCTS: ProductRow[] = [
     original_price: 1200,
     stock: 27,
     low_stock_threshold: 8,
-    rating: 4.6,
-    reviews_count: 162,
+    rating: 0,
+    reviews_count: 0,
     image: '/assets/extracted/buy5_3.png',
     gallery_json: JSON.stringify(['/assets/extracted/buy5_3.png']),
     video_url: '',
@@ -793,8 +777,8 @@ const SEED_PRODUCTS: ProductRow[] = [
     original_price: 1250,
     stock: 4,
     low_stock_threshold: 8,
-    rating: 4.8,
-    reviews_count: 134,
+    rating: 0,
+    reviews_count: 0,
     image: '/assets/extracted/buy5_4.png',
     gallery_json: JSON.stringify(['/assets/extracted/buy5_4.png']),
     video_url: '',
@@ -823,8 +807,8 @@ const SEED_PRODUCTS: ProductRow[] = [
     original_price: 1300,
     stock: 21,
     low_stock_threshold: 8,
-    rating: 4.9,
-    reviews_count: 215,
+    rating: 0,
+    reviews_count: 0,
     image: '/assets/extracted/buyagain_1.png',
     gallery_json: JSON.stringify(['/assets/extracted/buyagain_1.png']),
     video_url: '',
@@ -853,8 +837,8 @@ const SEED_PRODUCTS: ProductRow[] = [
     original_price: 1350,
     stock: 36,
     low_stock_threshold: 8,
-    rating: 4.9,
-    reviews_count: 310,
+    rating: 0,
+    reviews_count: 0,
     image: '/assets/extracted/buyagain_2.png',
     gallery_json: JSON.stringify(['/assets/extracted/buyagain_2.png']),
     video_url: '',
@@ -883,8 +867,8 @@ const SEED_PRODUCTS: ProductRow[] = [
     original_price: 1200,
     stock: 24,
     low_stock_threshold: 8,
-    rating: 4.7,
-    reviews_count: 174,
+    rating: 0,
+    reviews_count: 0,
     image: '/assets/extracted/buyagain_3.png',
     gallery_json: JSON.stringify(['/assets/extracted/buyagain_3.png']),
     video_url: '',
@@ -913,8 +897,8 @@ const SEED_PRODUCTS: ProductRow[] = [
     original_price: 1250,
     stock: 19,
     low_stock_threshold: 8,
-    rating: 4.8,
-    reviews_count: 190,
+    rating: 0,
+    reviews_count: 0,
     image: '/assets/extracted/buyagain_4.png',
     gallery_json: JSON.stringify(['/assets/extracted/buyagain_4.png']),
     video_url: '',
@@ -936,8 +920,9 @@ class UniversalDatabase {
   private autoIds = {
     users: 1,
     addresses: 1,
-    orders: 2,
-    reviews: 5,
+    orders: 1,
+    reviews: 1,
+    consultations: 1,
   };
 
   private videosFilePath = path.resolve(process.cwd(), 'data', 'videos.json');
@@ -945,7 +930,18 @@ class UniversalDatabase {
   constructor() {
     this.state = JSON.parse(JSON.stringify(DEFAULT_STATE));
     this.state.products = JSON.parse(JSON.stringify(SEED_PRODUCTS));
+    this.recalculateAllProductRatings();
     this.loadVideosFromDisk();
+  }
+
+  private recalculateAllProductRatings() {
+    for (const p of this.state.products) {
+      const matched = this.state.reviews.filter((r) => r.product_id === p.id);
+      p.reviews_count = matched.length;
+      p.rating = matched.length
+        ? Math.round((matched.reduce((s, r) => s + r.rating, 0) / matched.length) * 10) / 10
+        : 0;
+    }
   }
 
   private loadVideosFromDisk() {
@@ -1028,6 +1024,28 @@ class UniversalDatabase {
       }
       return { lastInsertRowid: 0, changes: 0 };
     }
+    if (lower.includes('update users set reset_token_hash = ?, reset_expires_at = ? where email = ?')) {
+      const [hash, exp, email] = params;
+      const normalized = String(email).toLowerCase();
+      const u = this.state.users.find((user) => user.email === normalized);
+      if (u) {
+        u.reset_token_hash = String(hash);
+        u.reset_expires_at = Number(exp);
+        return { lastInsertRowid: 0, changes: 1 };
+      }
+      return { lastInsertRowid: 0, changes: 0 };
+    }
+    if (lower.includes('update users set password_hash = ?, reset_token_hash = ?, reset_expires_at = 0 where email = ?')) {
+      const [hash, clearToken, email] = params;
+      const u = this.state.users.find((user) => user.email === String(email).toLowerCase());
+      if (u) {
+        u.password_hash = String(hash);
+        u.reset_token_hash = String(clearToken || '');
+        u.reset_expires_at = 0;
+        return { lastInsertRowid: 0, changes: 1 };
+      }
+      return { lastInsertRowid: 0, changes: 0 };
+    }
     if (lower.includes('update users set password_hash = ? where email = ?')) {
       const [hash, email] = params;
       const u = this.state.users.find((user) => user.email === String(email).toLowerCase());
@@ -1067,7 +1085,13 @@ class UniversalDatabase {
 
     // REVIEWS
     if (lower.startsWith('insert into reviews')) {
-      const [product_id, user_name, rating, comment, created_at] = params;
+      const hasVerifiedParam = params.length >= 6;
+      const product_id = params[0];
+      const user_name = params[1];
+      const rating = params[2];
+      const comment = params[3];
+      const verified = hasVerifiedParam ? params[4] : 0;
+      const created_at = hasVerifiedParam ? params[5] : params[4];
       const id = this.autoIds.reviews++;
       this.state.reviews.unshift({
         id,
@@ -1075,8 +1099,8 @@ class UniversalDatabase {
         user_name: String(user_name),
         rating: Number(rating),
         comment: String(comment),
-        verified: 1,
-        created_at: String(created_at),
+        verified: Number(verified) ? 1 : 0,
+        created_at: String(created_at || ''),
       });
       return { lastInsertRowid: id, changes: 1 };
     }
@@ -1142,7 +1166,10 @@ class UniversalDatabase {
       });
       return { lastInsertRowid: id, changes: 1 };
     }
-    if (lower.startsWith('update orders set status_step = ? where tracking_id = ?')) {
+    if (
+      lower.startsWith('update orders set status_step = ? where tracking_id = ?') ||
+      lower.startsWith('update orders set status_step = ? where upper(tracking_id) = ?')
+    ) {
       const [step, tracking_id] = params;
       const ord = this.state.orders.find((o) => o.tracking_id.toUpperCase() === String(tracking_id).toUpperCase());
       if (ord) {
@@ -1187,7 +1214,7 @@ class UniversalDatabase {
         original_price: params[10] ? Number(params[10]) : null,
         stock: Number(params[11] ?? 20),
         low_stock_threshold: Number(params[12] ?? 8),
-        rating: Number(params[13] ?? 4.8),
+        rating: Number(params[13] ?? 0),
         reviews_count: Number(params[14] ?? 0),
         image: String(params[15]),
         gallery_json: String(params[16]),
@@ -1375,6 +1402,24 @@ class UniversalDatabase {
       return { lastInsertRowid: 0, changes: len - this.state.videos.length };
     }
 
+    // CONSULTATIONS
+    if (lower.startsWith('insert into consultations')) {
+      const [user_id, patient_name, phone, email, age_city, concern, created_at] = params;
+      const id = this.autoIds.consultations++;
+      this.state.consultations.unshift({
+        id,
+        user_id: user_id ? Number(user_id) : null,
+        patient_name: String(patient_name),
+        phone: String(phone),
+        email: String(email || ''),
+        age_city: String(age_city || ''),
+        concern: String(concern),
+        status: 'pending',
+        created_at: String(created_at || new Date().toISOString()),
+      });
+      return { lastInsertRowid: id, changes: 1 };
+    }
+
     return { lastInsertRowid: 1, changes: 1 };
   }
 
@@ -1535,7 +1580,7 @@ class UniversalDatabase {
     }
 
     // REVIEWS
-    if (lower.includes('from reviews r')) {
+    if (lower.includes('from reviews')) {
       return this.state.reviews.map((r) => {
         const p = this.state.products.find((prod) => prod.id === r.product_id);
         return {
@@ -1577,6 +1622,11 @@ class UniversalDatabase {
     // VIDEOS
     if (lower.includes('from videos')) {
       return [...this.state.videos];
+    }
+
+    // CONSULTATIONS
+    if (lower.includes('from consultations')) {
+      return [...this.state.consultations];
     }
 
     return [];

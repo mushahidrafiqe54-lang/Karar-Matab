@@ -430,8 +430,8 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
               </p>
 
               {mode === 'login' && adminConfigured === false && (
-                <p className="mt-2.5 rounded-lg border border-[#C6DEC8] bg-[#EFF7F0] px-3 py-1.5 text-[11px] font-medium text-[#063D20]">
-                  First-run activation: Sign in with your admin email & desired password to initialize access.
+                <p className="mt-2.5 rounded-lg border border-[#C6DEC8] bg-[#EFF7F0] px-3 py-2 text-[11px] font-medium text-[#063D20] leading-relaxed">
+                  Admin setup required: Promote your confirmed Supabase Auth User UUID in Supabase SQL Editor or configure server admin secrets, then sign in here.
                 </p>
               )}
             </div>

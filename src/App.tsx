@@ -87,6 +87,7 @@ import { AddToBagMorphButton, GlobalFlyToBagOverlay } from './components/AddToBa
 import { WebsiteQrShare } from './components/WebsiteQrShare';
 import { FooterSkywriting } from './components/FooterSkywriting';
 import { SignInModal } from './components/SignInModal';
+import { SignInLogoSplash } from './components/SignInLogoSplash';
 import { SignInRewardModal } from './components/ClaimRewardButton';
 import { PWAInstallButton, OfflineIndicator } from './components/PWAInstallButton';
 import { KararMatabLiveChat } from './components/KararMatabLiveChat';
@@ -95,11 +96,18 @@ import {
   HologramSearchOverlay,
   speakVoicePrompt,
 } from './components/VoiceSearchHologram';
-import { supabase, supabaseFetchStorefront, supabaseSignOut, supabaseUpdatePassword } from './lib/supabase';
+import {
+  supabase,
+  supabaseFetchStorefront,
+  supabaseGetSession,
+  supabaseSignOut,
+  supabaseUpdatePassword,
+} from './lib/supabase';
 import { SignOutFlyawayModal } from './components/SignOutFlyawayModal';
 import { AdminWelcomeModal } from './components/AdminWelcomeModal';
 import { AnimatedReviewsAccordion } from './components/AnimatedReviewsAccordion';
 import { VideoShowcaseSection } from './components/VideoShowcaseSection';
+import { RemediesMarqueeSlider } from './components/RemediesMarqueeSlider';
 
 const DEFAULT_PRODUCTS: StoreProduct[] = ALL_PRODUCTS.map((p, idx) => ({
   id: p.id,
@@ -150,16 +158,16 @@ const DEFAULT_SECTIONS: HomepageSectionConfig[] = [
   { id: 'categories', label: 'Shop by Health Category', title: 'Shop by Health Category', enabled: true, sortOrder: 1 },
   { id: 'flash_sale', label: 'Flash Sale Countdown', title: 'Flash Sale — Limited Time Herbal Deals', enabled: true, sortOrder: 2 },
   { id: 'todays_deals', label: "Today's Deals", title: "Today's Deals", enabled: true, sortOrder: 3 },
-  { id: 'curated_tabs', label: 'Featured / New / Trending / Offers', title: 'Curated Unani Collections', enabled: true, sortOrder: 4 },
+  { id: 'featured_tabs', label: 'Featured / New / Trending / Offers', title: 'Curated Unani Collections', enabled: true, sortOrder: 4 },
   { id: 'custom_baskets', label: 'Build Your Custom Herbal Basket', title: 'Build Your Custom Herbal Basket — Pick Any 3 & Save 20%', enabled: true, sortOrder: 5 },
-  { id: 'buy_5_again', label: 'Buy 5 & Buy Again', title: 'Buy 5 Save More & Revive Wellness', enabled: true, sortOrder: 6 },
+  { id: 'buy_packs', label: 'Buy 5 & Buy Again', title: 'Buy 5 Save More & Revive Wellness', enabled: true, sortOrder: 6 },
   { id: 'bestsellers', label: 'Bestselling Herbal Products', title: 'Bestselling Herbal Products & Flash Offers', enabled: true, sortOrder: 7 },
   { id: 'ai_recommended', label: 'AI Recommended Remedies', title: 'AI Recommended Remedies For You', enabled: true, sortOrder: 8 },
-  { id: 'top_brands', label: 'Top Brands', title: 'Trusted Unani & Herbal Brands', enabled: true, sortOrder: 9 },
-  { id: 'customer_reviews', label: 'Customer Reviews', title: 'Verified Customer Reviews', enabled: true, sortOrder: 10 },
+  { id: 'brands', label: 'Top Brands', title: 'Trusted Unani & Herbal Brands', enabled: true, sortOrder: 9 },
+  { id: 'reviews', label: 'Customer Reviews', title: 'Verified Customer Reviews', enabled: true, sortOrder: 10 },
   { id: 'videos', label: 'Herbal Video Showcase', title: 'Karar Matab Video Showcase', enabled: true, sortOrder: 11 },
   { id: 'upcoming', label: 'Upcoming Formulations', title: 'Upcoming Herbal Formulations', enabled: true, sortOrder: 12 },
-  { id: 'instagram_social', label: 'Instagram / Social Gallery', title: 'Karar Matab Community & Botanical Moments', enabled: true, sortOrder: 13 },
+  { id: 'social', label: 'Instagram / Social Gallery', title: 'Karar Matab Community & Botanical Moments', enabled: true, sortOrder: 13 },
 ];
 
 const DEFAULT_COUPONS: CouponRecord[] = [
@@ -170,10 +178,19 @@ const DEFAULT_COUPONS: CouponRecord[] = [
 ];
 
 function getOrCreateCartSessionKey(): string {
-  if (typeof window === 'undefined') return 'guest-default';
+  if (typeof window === 'undefined') return 'guest-default-session-placeholder-key';
   const existing = window.localStorage.getItem('km_cart_session');
-  if (existing) return existing;
-  const fresh = `km-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
+  if (existing && /^[A-Za-z0-9_-]{32,128}$/.test(existing)) return existing;
+  const bytes = new Uint8Array(24);
+  if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+    window.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  const fresh = `km_${hex}`;
   window.localStorage.setItem('km_cart_session', fresh);
   return fresh;
 }
@@ -259,6 +276,7 @@ export default function App() {
   const headerCartBtnRef = useRef<HTMLButtonElement | null>(null);
   const [voiceListening, setVoiceListening] = useState(false);
   const [voiceGreetingOpen, setVoiceGreetingOpen] = useState(false);
+  const [voiceGreetingMessage, setVoiceGreetingMessage] = useState<string | null>(null);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const [hologramSearchQuery, setHologramSearchQuery] = useState<string | null>(null);
   const greetingTimerRef = useRef<number | null>(null);
@@ -318,6 +336,9 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [pageLoading, setPageLoading] = useState(true);
   const [signInOpen, setSignInOpen] = useState(false);
+  const [signInSplashOpen, setSignInSplashOpen] = useState(false);
+  const signInSplashTimerRef = useRef<number | null>(null);
+  const signInPendingModalRef = useRef(false);
   const [signOutModalOpen, setSignOutModalOpen] = useState(false);
   const [signOutUserName, setSignOutUserName] = useState('User');
   const [adminWelcomeOpen, setAdminWelcomeOpen] = useState(false);
@@ -329,18 +350,7 @@ export default function App() {
   const [recoverySaving, setRecoverySaving] = useState(false);
   const qrSectionRef = useRef<HTMLDivElement | null>(null);
   const [qrForceOpenKey, setQrForceOpenKey] = useState(0);
-  const [orders, setOrders] = useState<OrderRecord[]>([
-    {
-      trackingId: 'KM-10428',
-      customerName: 'Usman Tariq',
-      phone: '0321-5550192',
-      address: 'Model Town, Lahore',
-      total: 2999,
-      items: [],
-      createdAt: 'Nov 29, 2026',
-      statusStep: 2,
-    },
-  ]);
+  const [orders, setOrders] = useState<OrderRecord[]>([]);
 
   // Curated Homepage Collection Tabs
   const [curatedTab, setCuratedTab] = useState<'featured' | 'new' | 'trending' | 'offers'>('featured');
@@ -390,6 +400,7 @@ export default function App() {
       if (supaData.settings) setSettings(supaData.settings);
       setCoupons(supaData.coupons);
       setReviews(supaData.reviews);
+      setVideos(supaData.videos);
     }
   }, []);
 
@@ -420,6 +431,7 @@ export default function App() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'store_settings' }, () => fetchStorefront())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'coupons' }, () => fetchStorefront())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reviews' }, () => fetchStorefront())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'store_videos' }, () => fetchStorefront())
       .subscribe();
 
     const { data: authSub } = supabase.auth.onAuthStateChange((event, supaSession) => {
@@ -432,18 +444,56 @@ export default function App() {
         const u = supaSession.user;
         const meta = u.user_metadata || {};
         const email = String(u.email || '').trim().toLowerCase();
-        setSession((prev) =>
-          prev?.role === 'admin'
-            ? prev
-            : {
-                id: prev?.id ?? 1,
-                name: String(meta.name || email.split('@')[0] || 'Customer'),
-                email,
-                phone: String(meta.phone || ''),
-                role: 'customer',
-                token: supaSession.access_token,
-              }
-        );
+        const accessToken = supaSession.access_token;
+        fetch('/api/auth/supabase-exchange', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({ refreshToken: supaSession.refresh_token || '' }),
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((exchanged) => {
+            if (exchanged?.token) {
+              setSession((prev) => {
+                if (prev?.role === 'admin' && prev.email === email && prev.token?.startsWith('km.')) {
+                  return prev;
+                }
+                return {
+                  id: Number(exchanged.id ?? prev?.id ?? 1),
+                  name: String(exchanged.name || meta.name || email.split('@')[0] || 'Customer'),
+                  email,
+                  phone: String(exchanged.phone || meta.phone || ''),
+                  role: exchanged.role === 'admin' ? 'admin' : 'customer',
+                  token: String(exchanged.token),
+                };
+              });
+              return;
+            }
+            setSession((prev) => ({
+              id: prev?.id ?? 1,
+              name: String(meta.name || email.split('@')[0] || 'Customer'),
+              email,
+              phone: String(meta.phone || ''),
+              role: prev?.role === 'admin' ? 'admin' : 'customer',
+              token: prev?.token?.startsWith('km.') && prev.email === email ? prev.token : accessToken,
+            }));
+          })
+          .catch(() => {
+            setSession((prev) =>
+              prev?.token?.startsWith('km.') && prev.email === email
+                ? prev
+                : {
+                    id: prev?.id ?? 1,
+                    name: String(meta.name || email.split('@')[0] || 'Customer'),
+                    email,
+                    phone: String(meta.phone || ''),
+                    role: 'customer',
+                    token: accessToken,
+                  }
+            );
+          });
       }
     });
 
@@ -453,6 +503,25 @@ export default function App() {
       authSub.subscription.unsubscribe();
     };
   }, [fetchStorefront, cartSessionKey]);
+
+  useEffect(() => {
+    if (!session?.token) return;
+    let cancelled = false;
+    fetch('/api/orders/mine', {
+      headers: { Authorization: `Bearer ${session.token}` },
+      cache: 'no-store',
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data && Array.isArray(data.orders)) {
+          setOrders(data.orders);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.token]);
 
   useEffect(() => {
     if (!cartHydrated) return;
@@ -622,6 +691,7 @@ export default function App() {
   const openQuickView = (prod: ProductItem | StoreProduct) => {
     setQuickViewProduct(prod);
     setRecentlyViewedIds((prev) => [prod.id, ...prev.filter((id) => id !== prod.id)].slice(0, 8));
+    triggerVoiceGreeting(prod.title, prod.title);
   };
 
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
@@ -629,11 +699,13 @@ export default function App() {
   const addToCart = (
     item: {
       id: string;
+      productId?: string;
       title: string;
       price: number;
       image: string;
       packSize?: string;
       variant?: string;
+      bundleItemIds?: string[];
     },
     openDrawer = false,
     quantity = 1
@@ -647,7 +719,7 @@ export default function App() {
       }
       return [...prev, { ...item, quantity }];
     });
-    triggerVoiceGreeting();
+    triggerVoiceGreeting(item.title, item.title);
     if (openDrawer) {
       setCartOpen(true);
     } else {
@@ -680,8 +752,8 @@ export default function App() {
       title: entry.title,
       category: 'immunity',
       price: entry.price,
-      rating: 4.8,
-      reviews: 120,
+      rating: 0,
+      reviews: 0,
       image: entry.image,
       description: 'Pure Unani formulation prepared with authentic botanicals.',
       ingredients: 'Natural Unani Herbs',
@@ -798,6 +870,7 @@ export default function App() {
   const openSmartSearch = () => {
     setSearchOpen(true);
     setVoiceNotice(null);
+    setVoiceGreetingMessage(null);
     setVoiceGreetingOpen(true);
     speakVoicePrompt('Hello sir, I can help you Karar Matab');
     if (greetingTimerRef.current) {
@@ -809,9 +882,11 @@ export default function App() {
     }, 1850);
   };
 
-  const triggerVoiceGreeting = () => {
+  const triggerVoiceGreeting = (spokenText?: string, displayLabel?: string) => {
+    const cleanSpoken = spokenText?.trim() || 'Hello sir, I can help you Karar Matab';
+    setVoiceGreetingMessage(displayLabel?.trim() || (spokenText?.trim() ? spokenText.trim() : null));
     setVoiceGreetingOpen(true);
-    speakVoicePrompt('Hello sir, I can help you Karar Matab');
+    speakVoicePrompt(cleanSpoken);
     if (greetingTimerRef.current) {
       window.clearTimeout(greetingTimerRef.current);
     }
@@ -993,7 +1068,65 @@ export default function App() {
     showToast('Subscribed to Karar Matab herbal updates');
   };
 
+  const clearSignInSplashTimer = () => {
+    if (signInSplashTimerRef.current !== null) {
+      window.clearTimeout(signInSplashTimerRef.current);
+      signInSplashTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      clearSignInSplashTimer();
+    };
+  }, []);
+
+  const dismissSignInSplash = () => {
+    clearSignInSplashTimer();
+    const shouldOpenModal = signInPendingModalRef.current;
+    signInPendingModalRef.current = false;
+    setSignInSplashOpen(false);
+    if (shouldOpenModal) {
+      setSignInOpen(true);
+    }
+  };
+
+  const openSignInWithSplash = () => {
+    if (session?.token) {
+      setSignInOpen(true);
+      return;
+    }
+    clearSignInSplashTimer();
+    signInPendingModalRef.current = true;
+    setSignInSplashOpen(true);
+    signInSplashTimerRef.current = window.setTimeout(() => {
+      signInSplashTimerRef.current = null;
+      signInPendingModalRef.current = false;
+      setSignInSplashOpen(false);
+      setSignInOpen(true);
+    }, 3000);
+  };
+
+  const handleSignInAuthenticatedWithSplash = (user: UserSession, welcomeLabel?: string) => {
+    clearSignInSplashTimer();
+    signInPendingModalRef.current = false;
+    setSession(user);
+    setSignInOpen(false);
+    setSignInSplashOpen(true);
+    signInSplashTimerRef.current = window.setTimeout(() => {
+      signInSplashTimerRef.current = null;
+      setSignInSplashOpen(false);
+      triggerVoiceGreeting();
+      showToast(welcomeLabel || `Signed in as ${user.name}`);
+      if (user.role !== 'admin') {
+        window.setTimeout(() => setRewardModalOpen(true), 220);
+      }
+    }, 3000);
+  };
+
   const handleLogout = async () => {
+    clearSignInSplashTimer();
+    setSignInSplashOpen(false);
     const name = session?.name || 'User';
     if (session?.token) {
       fetch('/api/auth/logout', {
@@ -1003,17 +1136,29 @@ export default function App() {
     }
     supabaseSignOut().catch(() => {});
     setSession(null);
+    setOrders([]);
     setSavedAddresses([]);
     setSignOutUserName(name);
     setSignOutModalOpen(true);
   };
 
+  const SECTION_ALIASES: Record<string, string[]> = {
+    featured_tabs: ['featured_tabs', 'curated_tabs'],
+    buy_packs: ['buy_packs', 'buy_5_again'],
+    brands: ['brands', 'top_brands'],
+    reviews: ['reviews', 'customer_reviews'],
+    social: ['social', 'instagram_social'],
+  };
+  const findSectionConfig = (id: string) => {
+    const keys = SECTION_ALIASES[id] || [id];
+    return sections.find((s) => keys.includes(s.id));
+  };
   const isSectionEnabled = (id: string) => {
-    const found = sections.find((s) => s.id === id);
+    const found = findSectionConfig(id);
     return found ? found.enabled : true;
   };
   const getSectionTitle = (id: string, fallback: string) => {
-    const found = sections.find((s) => s.id === id);
+    const found = findSectionConfig(id);
     return found?.title || fallback;
   };
 
@@ -1581,7 +1726,7 @@ export default function App() {
               type="button"
               whileHover={{ scale: 1.04, y: -1 }}
               whileTap={{ scale: 0.96 }}
-              onClick={() => setSignInOpen(true)}
+              onClick={openSignInWithSplash}
               aria-label={session ? 'Open signed in account' : 'Sign in'}
               className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition-colors shrink-0 cursor-pointer ${
                 session
@@ -2005,13 +2150,7 @@ export default function App() {
             recentlyViewedIds={recentlyViewedIds}
             savedProducts={savedProducts.filter((p): p is StoreProduct => 'sku' in p)}
             settings={settings}
-            onLoginSuccess={(u) => {
-              setSession(u);
-              showToast(`Welcome back, ${u.name}!`);
-              if (u.role !== 'admin') {
-                setRewardModalOpen(true);
-              }
-            }}
+            onLoginSuccess={(u) => handleSignInAuthenticatedWithSplash(u, `Welcome back, ${u.name}!`)}
             onLogout={handleLogout}
             onBackHome={() => navigate({ type: 'home' })}
             onQuickView={(prod) => openQuickView(prod)}
@@ -2353,17 +2492,22 @@ export default function App() {
               headingClassName="text-[19px] sm:text-[21px] font-extrabold text-[#142314] dark:text-white text-center"
             />
 
-            <StaggerGrid className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-6">
+            <StaggerGrid
+              className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-6"
+              stagger={0.09}
+              viewportOnce={false}
+              viewportAmount={0.2}
+            >
               {HEALTH_CATEGORIES.map((cat) => {
                 const isMorphedOpen = openedCategoryId === cat.id;
                 return (
-                  <StaggerItem key={cat.id}>
+                  <StaggerItem key={cat.id} initialY={26} initialScale={0.86} duration={0.5}>
                     <motion.button
                       type="button"
                       onClick={() => setOpenedCategoryId(cat.id)}
-                      whileHover={{ y: -5, scale: 1.07 }}
-                      whileTap={{ scale: 0.9 }}
-                      transition={{ type: 'spring', stiffness: 420, damping: 26 }}
+                      whileHover={{ y: -6, scale: 1.07 }}
+                      whileTap={{ scale: 0.92 }}
+                      transition={{ type: 'spring', stiffness: 420, damping: 24 }}
                       className="group flex w-full flex-col items-center text-center focus-visible:outline-2 focus-visible:outline-[#0AA725] rounded-2xl p-1 cursor-pointer"
                     >
                       {isMorphedOpen ? (
@@ -2372,12 +2516,12 @@ export default function App() {
                         <motion.div
                           layoutId={`category-app-morph-${cat.id}`}
                           transition={{ type: 'spring', stiffness: 350, damping: 32, mass: 0.85 }}
-                          className="rounded-full p-0.5 shadow-xs group-hover:shadow-[0_10px_25px_rgba(2,63,18,0.18)] transition-shadow"
+                          className="rounded-full p-0.5 ring-2 ring-transparent shadow-xs transition-all duration-300 group-hover:ring-4 group-hover:ring-[#FACC15]/55 group-hover:shadow-[0_12px_28px_rgba(250,204,21,0.4)]"
                         >
                           <CategoryIcon id={cat.id} />
                         </motion.div>
                       )}
-                      <span className="mt-1.5 text-[12px] font-bold text-[#142314] dark:text-emerald-100 group-hover:text-[#023F12] dark:group-hover:text-[#FACC15] transition-colors">
+                      <span className="mt-1.5 text-[12px] font-bold text-[#142314] dark:text-emerald-100 group-hover:text-[#023F12] dark:group-hover:text-[#FACC15] transition-colors duration-200">
                         {cat.label}
                       </span>
                     </motion.button>
@@ -2566,12 +2710,12 @@ export default function App() {
       )}
 
       {/* 6b. Curated Tabs: Featured / New Arrivals / Trending / Special Offers */}
-      {isSectionEnabled('curated_tabs') && (
+      {isSectionEnabled('featured_tabs') && (
         <section className="bg-white dark:bg-[#06140A] py-6 px-4">
           <SectionReveal className="mx-auto max-w-[1040px]">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <h2 className="text-lg sm:text-xl font-extrabold text-[#142314] dark:text-white">
-                {getSectionTitle('curated_tabs', 'Curated Unani Collections')}
+                {getSectionTitle('featured_tabs', 'Curated Unani Collections')}
               </h2>
               <div className="flex flex-wrap gap-1.5">
                 {[
@@ -2733,8 +2877,8 @@ export default function App() {
                           category: 'immunity',
                           price: basket.price,
                           originalPrice: Math.round(basket.price * 1.25),
-                          rating: 4.8,
-                          reviews: 148,
+                          rating: 0,
+                          reviews: 0,
                           image: basket.image,
                           description:
                             'Curated 3-item Unani wellness basket combining pure herbal jars, syrups, and botanicals at 20% bundle savings.',
@@ -2774,7 +2918,7 @@ export default function App() {
       )}
 
       {/* 8. Trust Strip & Buy 5 / Buy Again */}
-      {isSectionEnabled('buy_5_again') && (
+      {isSectionEnabled('buy_packs') && (
         <section className="relative overflow-hidden bg-[#023E11] py-5 px-4">
           <FloatingBotanicalBackdrop variant="trust" />
           <div className="relative z-10 mx-auto max-w-[1040px]">
@@ -2989,13 +3133,20 @@ export default function App() {
                         {prod.title}
                       </button>
                       <div className="mt-1 flex items-center gap-1">
-                        <div className="flex text-[#F5B400]">
+                        <div className="flex">
                           {Array.from({ length: 5 }).map((_, i) => (
-                            <Star key={i} className="h-2.5 w-2.5 fill-current" />
+                            <Star
+                              key={i}
+                              className={`h-2.5 w-2.5 ${
+                                prod.reviews > 0 && i < Math.round(prod.rating)
+                                  ? 'fill-current text-[#F5B400]'
+                                  : 'text-gray-300 dark:text-emerald-800'
+                              }`}
+                            />
                           ))}
                         </div>
                         <span className="text-[10px] font-semibold text-gray-600 dark:text-emerald-200/75 tabular-nums">
-                          {prod.rating} ({prod.reviews})
+                          {prod.reviews > 0 ? `${prod.rating.toFixed(1)} (${prod.reviews})` : 'No reviews yet'}
                         </span>
                       </div>
                       <div className="mt-1 flex items-baseline gap-1.5">
@@ -3153,11 +3304,11 @@ export default function App() {
       )}
 
       {/* 9c. Top Unani & Herbal Brands */}
-      {isSectionEnabled('top_brands') && (
+      {isSectionEnabled('brands') && (
         <section className="bg-white dark:bg-[#06140A] py-5 px-4">
           <div className="mx-auto max-w-[1040px]">
             <SectionHeadingAnimated
-              title={lang === 'ur' ? t.topBrands : getSectionTitle('top_brands', 'Trusted Unani & Herbal Brands')}
+              title={lang === 'ur' ? t.topBrands : getSectionTitle('brands', 'Trusted Unani & Herbal Brands')}
               lineClassName="h-[2px] w-12 sm:w-20 bg-[#276A31]"
               headingClassName="text-base sm:text-lg font-extrabold text-[#142314] dark:text-white text-center"
             />
@@ -3188,12 +3339,19 @@ export default function App() {
         </section>
       )}
 
+      {/* 9c-2. Interactive Remedies Dual-Row Marquee Showcase */}
+      <RemediesMarqueeSlider
+        products={products}
+        currency={settings.currency}
+        onSelectProduct={(prod) => openQuickView(prod)}
+      />
+
       {/* 9d. Verified Customer Reviews */}
-      {isSectionEnabled('customer_reviews') && reviews.length > 0 && (
+      {isSectionEnabled('reviews') && reviews.length > 0 && (
         <section className="bg-[#FAFAFA] dark:bg-[#081A0D] py-6 px-4 border-t border-gray-100 dark:border-emerald-900">
           <div className="mx-auto max-w-[1040px]">
             <SectionHeadingAnimated
-              title={<>{lang === 'ur' ? t.customerReviews : getSectionTitle('customer_reviews', 'Verified Customer Reviews')}</>}
+              title={<>{lang === 'ur' ? t.customerReviews : getSectionTitle('reviews', 'Verified Customer Reviews')}</>}
               lineClassName="h-[2px] w-12 sm:w-20 bg-[#276A31]"
               headingClassName="text-[18px] sm:text-[21px] font-extrabold text-[#142314] dark:text-white text-center"
             />
@@ -3309,13 +3467,13 @@ export default function App() {
       )}
 
       {/* 10b. Instagram & Botanical Community Moments */}
-      {isSectionEnabled('instagram_social') && (
+      {isSectionEnabled('social') && (
         <section className="bg-white dark:bg-[#06140A] py-6 px-4">
           <SectionReveal className="mx-auto max-w-[1040px]">
             <div className="flex items-center justify-center gap-2 mb-4">
               <Instagram className="h-5 w-5 text-[#023F12] dark:text-[#86EFAC]" />
               <h2 className="text-base sm:text-lg font-extrabold text-[#142314] dark:text-white">
-                {lang === 'ur' ? t.socialTitle : getSectionTitle('instagram_social', 'Karar Matab Community & Botanical Moments')}
+                {lang === 'ur' ? t.socialTitle : getSectionTitle('social', 'Karar Matab Community & Botanical Moments')}
               </h2>
             </div>
             <StaggerGrid className="grid grid-cols-3 sm:grid-cols-6 gap-2.5" stagger={0.045}>
@@ -3743,6 +3901,7 @@ export default function App() {
         orders={orders}
         initialTrackingId={trackTargetId}
         isAdmin={session?.role === 'admin'}
+        authToken={session?.token}
         adminToken={session?.role === 'admin' ? session.token : undefined}
         onOrderStatusUpdated={(trackingId, statusStep) =>
           setOrders((prev) =>
@@ -3754,19 +3913,16 @@ export default function App() {
           )
         }
       />
+      <SignInLogoSplash
+        open={signInSplashOpen}
+        variant="fullscreen"
+        onDismiss={dismissSignInSplash}
+      />
       <SignInModal
         isOpen={signInOpen}
         session={session}
         onClose={() => setSignInOpen(false)}
-        onLoginSuccess={(user) => {
-          setSession(user);
-          setSignInOpen(false);
-          triggerVoiceGreeting();
-          showToast(`Signed in as ${user.name}`);
-          if (user.role !== 'admin') {
-            window.setTimeout(() => setRewardModalOpen(true), 220);
-          }
-        }}
+        onLoginSuccess={(user) => handleSignInAuthenticatedWithSplash(user)}
         onLogout={() => {
           const name = session?.name || 'User';
           if (session?.token) {
@@ -3777,6 +3933,7 @@ export default function App() {
           }
           supabaseSignOut().catch(() => {});
           setSession(null);
+          setOrders([]);
           setRewardModalOpen(false);
           setSignOutUserName(name);
           setSignOutModalOpen(true);
@@ -3812,6 +3969,17 @@ export default function App() {
                 setRecoverySaving(true);
                 try {
                   await supabaseUpdatePassword(recoveryPassword.trim());
+                  const supaSession = await supabaseGetSession();
+                  if (supaSession?.access_token) {
+                    await fetch('/api/auth/customer-sync-password', {
+                      method: 'POST',
+                      headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${supaSession.access_token}`,
+                      },
+                      body: JSON.stringify({ newPassword: recoveryPassword.trim() }),
+                    }).catch(() => {});
+                  }
                   setRecoveryOpen(false);
                   setRecoveryPassword('');
                   showToast('Password updated! You are signed in.');
@@ -3868,9 +4036,10 @@ export default function App() {
       </AnimatePresence>
       <BasketBuilderModal
         basket={activeBasket}
+        products={products}
         onClose={() => setActiveBasket(null)}
-        onAddBasket={(title, price, image) =>
-          addToCart({ id: `custom-${Date.now()}`, title, price, image }, true)
+        onAddBasket={(title, price, image, bundleItemIds) =>
+          addToCart({ id: `custom-${Date.now()}`, title, price, image, bundleItemIds }, true)
         }
       />
       <ProductQuickViewModal
@@ -3914,7 +4083,7 @@ export default function App() {
         onClose={() => setSignOutModalOpen(false)}
         onSignInAgain={() => {
           setSignOutModalOpen(false);
-          setSignInOpen(true);
+          openSignInWithSplash();
         }}
       />
       <AdminWelcomeModal
@@ -3935,12 +4104,15 @@ export default function App() {
       />
       <VoiceGreetingHologram
         open={voiceGreetingOpen}
+        message={voiceGreetingMessage}
         onClose={() => {
           if (greetingTimerRef.current) {
             window.clearTimeout(greetingTimerRef.current);
           }
           setVoiceGreetingOpen(false);
-          window.setTimeout(() => searchInputRef.current?.focus(), 60);
+          if (searchOpen) {
+            window.setTimeout(() => searchInputRef.current?.focus(), 60);
+          }
         }}
       />
       <HologramSearchOverlay

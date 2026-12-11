@@ -19,6 +19,7 @@ import {
 import { OrderRecord } from './CartDrawer';
 import { formatCurrency } from '../i18n/translations';
 import { PullChainLamp } from './PullChainLamp';
+import { SignInLogoSplash } from './SignInLogoSplash';
 import { ClaimRewardButton, readUserRewardPoints } from './ClaimRewardButton';
 import { supabaseResetPassword, supabaseSignIn, supabaseSignUp } from '../lib/supabase';
 
@@ -122,8 +123,20 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
     }
     setAuthLoading(true);
     try {
-      await supabaseResetPassword(cleanEmail);
-      setAuthNotice(`Password reset link sent to ${cleanEmail}. Please check your inbox.`);
+      const resp = await fetch('/api/auth/customer-forgot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      await supabaseResetPassword(cleanEmail).catch(() => {});
+      if (resp.ok) {
+        setAuthNotice(
+          data.message || `Password reset instructions sent to ${cleanEmail}. Check your inbox.`
+        );
+      } else {
+        setAuthNotice(`Password reset link requested for ${cleanEmail}. Please check your inbox.`);
+      }
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Unable to send password reset email.');
     } finally {
@@ -307,12 +320,13 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
       <div className="mx-auto max-w-[1100px] px-4 pt-8">
         {!session ? (
           <div
-            className={`mx-auto max-w-md overflow-hidden rounded-[28px] border px-6 pb-6 pt-0 shadow-lg transition-colors duration-400 ${
+            className={`relative mx-auto max-w-md overflow-hidden rounded-[28px] border px-6 pb-6 pt-0 shadow-lg transition-colors duration-400 ${
               lightsOn
                 ? 'border-[#E6E0D0] bg-[#FAF8F2] text-[#142314]'
                 : 'border-white/10 bg-[#121416] text-white'
             }`}
           >
+            <SignInLogoSplash open={authLoading} variant="translucent" contained />
             <PullChainLamp
               lightsOn={lightsOn}
               onToggle={() => setLightsOn((prev) => !prev)}

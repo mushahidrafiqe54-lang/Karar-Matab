@@ -120,6 +120,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Product Form State
   const [editingId, setEditingId] = useState<string | null>(null);
   const [savingProduct, setSavingProduct] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
   const [productFormNotice, setProductFormNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [prodForm, setProdForm] = useState({
     title: '',
@@ -539,14 +540,78 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const [hoveredPoint, setHoveredPoint] = useState<number | null>(null);
 
+  const uploadAdminImageFile = async (
+    file: File,
+    onSuccess: (url: string) => void,
+    onError: (msg: string) => void
+  ) => {
+    if (!session?.token) {
+      onError('Admin session expired. Please sign out and sign in again.');
+      return;
+    }
+    const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+    if (!allowed.includes(file.type.toLowerCase())) {
+      onError('Only PNG, JPG, WebP, or GIF image files are allowed.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      onError('Image size must be 5 MB or less.');
+      return;
+    }
+    setUploadingImage(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') resolve(reader.result);
+          else reject(new Error('Could not read file.'));
+        };
+        reader.onerror = () => reject(new Error('Could not read file.'));
+        reader.readAsDataURL(file);
+      });
+      const resp = await fetch('/api/admin/upload-image', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.token}`,
+        },
+        body: JSON.stringify({ dataUrl, fileName: file.name }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.url) {
+        onError(data.error || 'Could not upload image.');
+        return;
+      }
+      onSuccess(String(data.url));
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Image upload failed.');
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
   const flowPoints = useMemo(() => {
-    const baseRev = Math.max(metrics.totalRevenue || 0, 12000);
-    const ratios = [0.22, 0.28, 0.25, 0.4, 0.36, 0.54, 0.5, 0.68, 0.72, 0.85, 0.91, 1];
-    return ratios.map((r, idx) => ({
-      label: `Week ${idx + 1}`,
-      amount: Math.round(baseRev * r),
+    if (orders.length === 0) {
+      return [
+        { label: 'No Orders Yet', amount: 0 },
+        { label: 'Today', amount: 0 },
+      ];
+    }
+    const byDay = new Map<string, number>();
+    const chronological = [...orders].reverse();
+    for (const o of chronological) {
+      const rawDate = String(o.createdAt || '').split('T')[0] || 'Order';
+      byDay.set(rawDate, (byDay.get(rawDate) || 0) + Number(o.total || 0));
+    }
+    const entries = Array.from(byDay.entries()).map(([label, amount]) => ({
+      label,
+      amount: Math.round(amount),
     }));
-  }, [metrics.totalRevenue]);
+    if (entries.length === 1) {
+      return [{ label: 'Opening Balance', amount: 0 }, entries[0]];
+    }
+    return entries.slice(-12);
+  }, [orders]);
 
   const chartPath = useMemo(() => {
     const w = 680;
@@ -1081,22 +1146,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     />
                     <div className="mt-1.5 flex items-center justify-between gap-2">
                       <label className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-[#0AA725]/60 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1.5 text-[11px] font-bold text-[#023F12] dark:text-[#86EFAC] hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors cursor-pointer">
-                        <span>📷 Upload Image File</span>
+                        <span>{uploadingImage ? '⏳ Uploading to Storage...' : '📷 Upload Image File'}</span>
                         <input
                           type="file"
-                          accept="image/*"
+                          accept="image/jpeg,image/png,image/webp,image/gif"
+                          disabled={uploadingImage}
                           className="hidden"
                           onChange={(e) => {
                             const file = e.target.files?.[0];
-                            if (file) {
-                              const reader = new FileReader();
-                              reader.onload = (event) => {
-                                if (typeof event.target?.result === 'string') {
-                                  setProdForm({ ...prodForm, image: event.target.result });
-                                }
-                              };
-                              reader.readAsDataURL(file);
-                            }
+                            if (!file) return;
+                            setProductFormNotice(null);
+                            uploadAdminImageFile(
+                              file,
+                              (uploadedUrl) => {
+                                setProdForm((prev) => ({ ...prev, image: uploadedUrl }));
+                                setProductFormNotice({
+                                  type: 'success',
+                                  text: 'Image uploaded securely to storage!',
+                                });
+                              },
+                              (msg) => {
+                                setProductFormNotice({ type: 'error', text: msg });
+                              }
+                            );
+                            e.target.value = '';
                           }}
                         />
                       </label>
@@ -1623,17 +1696,38 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                     <div>
                       <label className="block text-[11px] font-bold text-gray-500 mb-1">
-                        Thumbnail URL (Optional)
+                        Thumbnail URL or Upload (Optional)
                       </label>
-                      <input
-                        type="text"
-                        value={videoForm.thumbnailUrl}
-                        onChange={(e) =>
-                          setVideoForm({ ...videoForm, thumbnailUrl: e.target.value })
-                        }
-                        placeholder="https://... or /assets/..."
-                        className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs text-[#142314] dark:text-white"
-                      />
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={videoForm.thumbnailUrl}
+                          onChange={(e) =>
+                            setVideoForm({ ...videoForm, thumbnailUrl: e.target.value })
+                          }
+                          placeholder="https://... or /assets/..."
+                          className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs text-[#142314] dark:text-white"
+                        />
+                        <label className="shrink-0 rounded-lg border border-[#0AA725]/50 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-2 text-[11px] font-bold text-[#023F12] dark:text-[#86EFAC] cursor-pointer hover:bg-emerald-100">
+                          📷
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp,image/gif"
+                            disabled={uploadingImage}
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (!file) return;
+                              uploadAdminImageFile(
+                                file,
+                                (url) => setVideoForm((prev) => ({ ...prev, thumbnailUrl: url })),
+                                (msg) => setVideoNotice({ type: 'error', text: msg })
+                              );
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                      </div>
                     </div>
                   </div>
 

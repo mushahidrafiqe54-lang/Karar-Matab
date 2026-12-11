@@ -6,15 +6,25 @@ interface CategoryIconProps {
 
 export const CategoryIcon: React.FC<CategoryIconProps> = ({ id }) => {
   const strokeColor = '#184C27';
-  const circleBg = 'bg-[#DCE5DD]';
+  const circleShell =
+    'relative flex h-[78px] w-[78px] items-center justify-center overflow-hidden rounded-full bg-[#DCE5DD] transition-colors duration-300';
+  const yellowHoverFill = (
+    <span
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 scale-0 rounded-full bg-[#FACC15] opacity-0 transition-all duration-300 ease-out group-hover:scale-100 group-hover:opacity-100"
+    />
+  );
+  const svgIconClass =
+    'relative z-10 h-11 w-11 transition-transform duration-300 ease-out group-hover:scale-110';
 
   switch (id) {
     case 'cat-plan':
       return (
-        <div className={`flex h-[78px] w-[78px] items-center justify-center rounded-full ${circleBg}`}>
+        <div className={circleShell}>
+          {yellowHoverFill}
           <svg
             viewBox="0 0 64 64"
-            className="h-11 w-11"
+            className={svgIconClass}
             fill="none"
             stroke={strokeColor}
             strokeWidth="1.9"
@@ -35,10 +45,11 @@ export const CategoryIcon: React.FC<CategoryIconProps> = ({ id }) => {
 
     case 'cat-joint':
       return (
-        <div className={`flex h-[78px] w-[78px] items-center justify-center rounded-full ${circleBg}`}>
+        <div className={circleShell}>
+          {yellowHoverFill}
           <svg
             viewBox="0 0 64 64"
-            className="h-11 w-11"
+            className={svgIconClass}
             fill="none"
             stroke={strokeColor}
             strokeWidth="1.9"
@@ -62,10 +73,11 @@ export const CategoryIcon: React.FC<CategoryIconProps> = ({ id }) => {
 
     case 'cat-mens':
       return (
-        <div className={`flex h-[78px] w-[78px] items-center justify-center rounded-full ${circleBg}`}>
+        <div className={circleShell}>
+          {yellowHoverFill}
           <svg
             viewBox="0 0 64 64"
-            className="h-11 w-11"
+            className={svgIconClass}
             fill="none"
             stroke={strokeColor}
             strokeWidth="1.9"
@@ -84,10 +96,11 @@ export const CategoryIcon: React.FC<CategoryIconProps> = ({ id }) => {
 
     case 'cat-immunity':
       return (
-        <div className={`flex h-[78px] w-[78px] items-center justify-center rounded-full ${circleBg}`}>
+        <div className={circleShell}>
+          {yellowHoverFill}
           <svg
             viewBox="0 0 64 64"
-            className="h-11 w-11"
+            className={svgIconClass}
             fill="none"
             stroke={strokeColor}
             strokeWidth="1.9"
@@ -99,7 +112,14 @@ export const CategoryIcon: React.FC<CategoryIconProps> = ({ id }) => {
             <path d="M32 12l16 6v14c0 11-7 18-16 21-9-3-16-10-16-21V18l16-6z" />
             <path d="M32 16.5l12 4.5v11c0 8.5-5 14-12 16.5-7-2.5-12-8-12-16.5V21l12-4.5z" />
             <path d="M33 23l-5 8h4l-1.5 7 6-9h-4l1.5-6z" />
-            <circle cx="46" cy="43" r="7.5" fill="#DCE5DD" stroke={strokeColor} strokeWidth="1.9" />
+            <circle
+              cx="46"
+              cy="43"
+              r="7.5"
+              className="fill-[#DCE5DD] transition-colors duration-300 group-hover:fill-[#FACC15]"
+              stroke={strokeColor}
+              strokeWidth="1.9"
+            />
             <path d="M46 39c2 2.5 3 4 3 5.2a3 3 0 0 1-6 0c0-1.2 1-2.7 3-5.2z" />
           </svg>
         </div>
@@ -107,12 +127,13 @@ export const CategoryIcon: React.FC<CategoryIconProps> = ({ id }) => {
 
     case 'cat-hair':
       return (
-        <div className={`flex h-[78px] w-[78px] items-center justify-center overflow-hidden rounded-full ${circleBg}`}>
+        <div className={circleShell}>
+          {yellowHoverFill}
           <img
             src="/assets/extracted/cat_5_raw_herbs.png"
             alt="Pure Raw Herbs"
             referrerPolicy="no-referrer"
-            className="h-full w-full scale-110 rounded-full object-cover"
+            className="relative z-10 h-full w-full scale-110 rounded-full object-cover mix-blend-multiply transition-transform duration-300 ease-out group-hover:scale-115"
           />
         </div>
       );
@@ -120,10 +141,11 @@ export const CategoryIcon: React.FC<CategoryIconProps> = ({ id }) => {
     case 'cat-oils':
     default:
       return (
-        <div className={`flex h-[78px] w-[78px] items-center justify-center rounded-full ${circleBg}`}>
+        <div className={circleShell}>
+          {yellowHoverFill}
           <svg
             viewBox="0 0 64 64"
-            className="h-11 w-11"
+            className={svgIconClass}
             fill="none"
             stroke={strokeColor}
             strokeWidth="1.9"
