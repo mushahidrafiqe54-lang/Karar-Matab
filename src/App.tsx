@@ -1024,7 +1024,7 @@ export default function App() {
       });
       const data = await resp.json();
       if (!resp.ok) {
-        setAiRecError(data.error || 'AI Recommendations require GEMINI_API_KEY.');
+        setAiRecError(data.error || 'AI Recommendations require OPENAI_API_KEY or GEMINI_API_KEY in Settings > Secrets.');
       } else {
         setAiRecIds(Array.isArray(data.recommendedIds) ? data.recommendedIds : []);
         setAiRecReason(data.reason || null);

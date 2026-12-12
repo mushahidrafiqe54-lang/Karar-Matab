@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, useMotionValue, useSpring } from 'motion/react';
-import { ArrowUp, X, RotateCcw, EyeOff } from 'lucide-react';
+import { ArrowUp, X, RotateCcw, EyeOff, Square, Copy, Check, RefreshCw } from 'lucide-react';
 import { GlowingOrbitalRing } from './MotionPrimitives';
 
 interface ChatMessage {
@@ -10,6 +10,7 @@ interface ChatMessage {
   text: string;
   time: string;
   isError?: boolean;
+  isStreaming?: boolean;
 }
 
 const SUGGESTED_PROMPTS = [
@@ -95,7 +96,7 @@ const BrandLogoOrb: React.FC<{
 };
 
 /**
- * Word-by-word smooth fade + blur reveal for AI greetings and responses.
+ * Word-by-word smooth fade + blur reveal for greeting text.
  */
 const StreamingWords: React.FC<{ text: string; delayOffset?: number }> = ({
   text,
@@ -130,8 +131,10 @@ export const KararMatabLiveChat: React.FC = () => {
   const [inputVal, setInputVal] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isTyping, setIsTyping] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
 
   const currentTimeStr = () =>
     new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -149,34 +152,167 @@ export const KararMatabLiveChat: React.FC = () => {
     }
   }, [isOpen]);
 
-  const sendPrompt = async (text: string) => {
-    const clean = text.trim();
+  useEffect(() => {
+    return () => {
+      streamAbortRef.current?.abort();
+    };
+  }, []);
+
+  const stopGenerating = () => {
+    streamAbortRef.current?.abort();
+    streamAbortRef.current = null;
+    setIsTyping(false);
+    setMessages((prev) =>
+      prev.map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m))
+    );
+  };
+
+  const handleCopyMessage = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      window.setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1600);
+    } catch {
+      // clipboard unavailable
+    }
+  };
+
+  const runPrompt = async (
+    clean: string,
+    baseHistory: ChatMessage[],
+    appendUserMessage: boolean
+  ) => {
     if (!clean || isTyping) return;
 
-    const historySnapshot = messages
+    const historySnapshot = baseHistory
       .filter((m) => !m.isError)
       .slice(-12)
       .map((m) => ({ sender: m.sender, text: m.text }));
 
-    const userMsg: ChatMessage = {
-      id: `${Date.now()}-u`,
-      sender: 'user',
-      text: clean,
-      time: currentTimeStr(),
-    };
-    setMessages((prev) => [...prev, userMsg]);
-    setInputVal('');
+    const botMsgId = `${Date.now()}-b`;
+    if (appendUserMessage) {
+      const userMsg: ChatMessage = {
+        id: `${Date.now()}-u`,
+        sender: 'user',
+        text: clean,
+        time: currentTimeStr(),
+      };
+      setMessages([...baseHistory, userMsg]);
+      setInputVal('');
+      if (inputRef.current) {
+        inputRef.current.style.height = 'auto';
+      }
+    } else {
+      setMessages(baseHistory);
+    }
+
     setIsTyping(true);
+    const controller = new AbortController();
+    streamAbortRef.current = controller;
 
     try {
-      const response = await fetch('/api/ai/chat', {
+      const response = await fetch('/api/ai/chat/stream', {
         method: 'POST',
+        signal: controller.signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: clean,
           history: historySnapshot,
         }),
       });
+
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+
+      if (response.ok && contentType.includes('text/event-stream') && response.body) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let sseBuffer = '';
+        let accumulated = '';
+        let createdBotBubble = false;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          sseBuffer += decoder.decode(value, { stream: true });
+          const lines = sseBuffer.split('\n');
+          sseBuffer = lines.pop() ?? '';
+
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line.startsWith('data:')) continue;
+            const payloadStr = line.slice(5).trim();
+            if (!payloadStr) continue;
+            try {
+              const payload = JSON.parse(payloadStr) as {
+                delta?: string;
+                error?: string;
+                done?: boolean;
+              };
+              if (payload.error) {
+                if (!createdBotBubble) {
+                  setMessages((prev) => [
+                    ...prev,
+                    {
+                      id: `${Date.now()}-e`,
+                      sender: 'bot',
+                      text: payload.error!,
+                      time: currentTimeStr(),
+                      isError: true,
+                    },
+                  ]);
+                } else {
+                  setMessages((prev) =>
+                    prev.map((m) =>
+                      m.id === botMsgId
+                        ? { ...m, isStreaming: false, isError: true, text: payload.error! }
+                        : m
+                    )
+                  );
+                }
+                return;
+              }
+              if (typeof payload.delta === 'string' && payload.delta.length > 0) {
+                accumulated += payload.delta;
+                if (!createdBotBubble) {
+                  createdBotBubble = true;
+                  setMessages((prev) => [
+                    ...prev,
+                    {
+                      id: botMsgId,
+                      sender: 'bot',
+                      text: accumulated,
+                      time: currentTimeStr(),
+                      isStreaming: true,
+                    },
+                  ]);
+                } else {
+                  setMessages((prev) =>
+                    prev.map((m) =>
+                      m.id === botMsgId ? { ...m, text: accumulated } : m
+                    )
+                  );
+                }
+              }
+              if (payload.done && createdBotBubble) {
+                setMessages((prev) =>
+                  prev.map((m) => (m.id === botMsgId ? { ...m, isStreaming: false } : m))
+                );
+              }
+            } catch {
+              // ignore malformed SSE chunk
+            }
+          }
+        }
+
+        if (createdBotBubble) {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === botMsgId ? { ...m, isStreaming: false } : m))
+          );
+          return;
+        }
+      }
+
+      // Non-streaming JSON fallback / error response
       const rawText = await response.text();
       let data: { reply?: string; error?: string } = {};
       try {
@@ -189,7 +325,7 @@ export const KararMatabLiveChat: React.FC = () => {
         const errText =
           typeof data?.error === 'string' && data.error.trim()
             ? data.error.trim()
-            : `AI request failed (HTTP ${response.status}). Check Settings > Secrets for GEMINI_API_KEY.`;
+            : `Add OPENAI_API_KEY (ChatGPT) or a billing-enabled GEMINI_API_KEY in Settings > Secrets.`;
         setMessages((prev) => [
           ...prev,
           {
@@ -204,14 +340,17 @@ export const KararMatabLiveChat: React.FC = () => {
         setMessages((prev) => [
           ...prev,
           {
-            id: `${Date.now()}-b`,
+            id: botMsgId,
             sender: 'bot',
             text: replyText,
             time: currentTimeStr(),
           },
         ]);
       }
-    } catch {
+    } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return;
+      }
       setMessages((prev) => [
         ...prev,
         {
@@ -223,8 +362,32 @@ export const KararMatabLiveChat: React.FC = () => {
         },
       ]);
     } finally {
+      if (streamAbortRef.current === controller) {
+        streamAbortRef.current = null;
+      }
       setIsTyping(false);
     }
+  };
+
+  const sendPrompt = (text: string) => {
+    const clean = text.trim();
+    if (!clean || isTyping) return;
+    runPrompt(clean, messages, true);
+  };
+
+  const regenerateLastReply = () => {
+    if (isTyping || messages.length === 0) return;
+    let lastUserIdx = -1;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].sender === 'user') {
+        lastUserIdx = i;
+        break;
+      }
+    }
+    if (lastUserIdx < 0) return;
+    const promptText = messages[lastUserIdx].text;
+    const historyUpToUser = messages.slice(0, lastUserIdx + 1);
+    runPrompt(promptText, historyUpToUser, false);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -320,7 +483,7 @@ export const KararMatabLiveChat: React.FC = () => {
             exit={{ opacity: 0, scale: 0.25, y: 18, borderRadius: 999 }}
             transition={{ type: 'spring', stiffness: 360, damping: 29, mass: 0.85 }}
             style={{ transformOrigin: 'bottom right' }}
-            className="fixed bottom-5 right-5 z-[999] flex w-[92vw] max-w-[360px] flex-col overflow-hidden border border-white/12 bg-gradient-to-b from-[#16181E] via-[#101216] to-[#0B0C0F] text-white shadow-[0_24px_70px_rgba(0,0,0,0.58)] backdrop-blur-xl"
+            className="fixed bottom-5 right-5 z-[999] flex w-[92vw] max-w-[390px] flex-col overflow-hidden border border-white/12 bg-gradient-to-b from-[#16181E] via-[#101216] to-[#0B0C0F] text-white shadow-[0_24px_70px_rgba(0,0,0,0.58)] backdrop-blur-xl"
           >
             {/* Ambient subtle top spotlight */}
             <div
@@ -346,8 +509,12 @@ export const KararMatabLiveChat: React.FC = () => {
                 {messages.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => setMessages([])}
-                    title="Reset conversation"
+                    onClick={() => {
+                      stopGenerating();
+                      setMessages([]);
+                    }}
+                    title="New chat"
+                    aria-label="New chat"
                     className="rounded-lg p-1.5 text-white/45 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
@@ -377,7 +544,7 @@ export const KararMatabLiveChat: React.FC = () => {
             </div>
 
             {/* Body: Scrollable Greeting / Messages + Staggered Suggestions */}
-            <div className="relative z-10 flex max-h-[340px] min-h-[260px] flex-col overflow-y-auto px-4 pt-1 pb-3 space-y-3 scrollbar-thin">
+            <div className="relative z-10 flex max-h-[380px] min-h-[260px] flex-col overflow-y-auto px-4 pt-1 pb-3 space-y-3 scrollbar-thin">
               {/* Gradient Glass Welcome Bubble */}
               <motion.div
                 initial={{ opacity: 0, y: 8 }}
@@ -412,36 +579,73 @@ export const KararMatabLiveChat: React.FC = () => {
               )}
 
               {/* Conversation Thread */}
-              {messages.map((m) => (
-                <motion.div
-                  key={m.id}
-                  initial={{ opacity: 0, y: 8, scale: 0.97 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                  className={`flex flex-col ${
-                    m.sender === 'user' ? 'items-end' : 'items-start'
-                  }`}
-                >
-                  <div
-                    className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed ${
-                      m.sender === 'user'
-                        ? 'bg-white/14 text-white border border-white/10 rounded-tr-sm'
-                        : m.isError
-                        ? 'border border-rose-400/35 bg-rose-500/15 text-rose-100 rounded-tl-sm'
-                        : 'border border-white/[0.08] bg-gradient-to-br from-white/[0.08] to-white/[0.02] text-white/95 rounded-tl-sm'
+              {messages.map((m, idx) => {
+                const isLastBot =
+                  m.sender === 'bot' && idx === messages.length - 1 && !m.isStreaming;
+                return (
+                  <motion.div
+                    key={m.id}
+                    initial={{ opacity: 0, y: 8, scale: 0.97 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                    className={`flex flex-col ${
+                      m.sender === 'user' ? 'items-end' : 'items-start'
                     }`}
                   >
-                    {m.sender === 'bot' ? (
-                      <StreamingWords text={m.text} />
-                    ) : (
+                    <div
+                      className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed whitespace-pre-wrap ${
+                        m.sender === 'user'
+                          ? 'bg-white/14 text-white border border-white/10 rounded-tr-sm'
+                          : m.isError
+                          ? 'border border-rose-400/35 bg-rose-500/15 text-rose-100 rounded-tl-sm'
+                          : 'border border-white/[0.08] bg-gradient-to-br from-white/[0.08] to-white/[0.02] text-white/95 rounded-tl-sm'
+                      }`}
+                    >
                       <span>{m.text}</span>
-                    )}
-                  </div>
-                </motion.div>
-              ))}
+                      {m.isStreaming && (
+                        <span className="inline-block ml-1 h-3.5 w-1.5 align-middle bg-amber-400 animate-pulse rounded-xs" />
+                      )}
+                    </div>
 
-              {/* Typing indicator */}
-              {isTyping && (
+                    {m.sender === 'bot' && !m.isStreaming && !m.isError && (
+                      <div className="mt-1 flex items-center gap-2 px-1 text-[10.5px] text-white/40">
+                        <button
+                          type="button"
+                          onClick={() => handleCopyMessage(m.id, m.text)}
+                          className="inline-flex items-center gap-1 hover:text-white/80 transition-colors cursor-pointer"
+                          title="Copy reply"
+                        >
+                          {copiedId === m.id ? (
+                            <>
+                              <Check className="h-3 w-3 text-emerald-400" />
+                              <span className="text-emerald-400">Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3" />
+                              <span>Copy</span>
+                            </>
+                          )}
+                        </button>
+                        {isLastBot && !isTyping && (
+                          <button
+                            type="button"
+                            onClick={regenerateLastReply}
+                            className="inline-flex items-center gap-1 hover:text-white/80 transition-colors cursor-pointer"
+                            title="Regenerate response"
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                            <span>Regenerate</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </motion.div>
+                );
+              })}
+
+              {/* Typing indicator before first token arrives */}
+              {isTyping && !messages.some((m) => m.isStreaming) && (
                 <motion.div
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
@@ -456,30 +660,54 @@ export const KararMatabLiveChat: React.FC = () => {
               <div ref={messagesEndRef} />
             </div>
 
-            {/* Bottom Rounded Pill Input Bar */}
+            {/* Bottom ChatGPT-style Multiline Input Bar */}
             <div className="relative z-10 px-3.5 pb-3.5 pt-1">
               <form
                 onSubmit={handleSubmit}
-                className="flex items-center gap-2 rounded-full border border-white/10 bg-[#1A1D24] pl-4 pr-1.5 py-1.5 shadow-[inset_0_1px_2px_rgba(0,0,0,0.45)] focus-within:border-amber-400/50 transition-colors"
+                className="flex items-end gap-2 rounded-2xl border border-white/10 bg-[#1A1D24] pl-3.5 pr-1.5 py-1.5 shadow-[inset_0_1px_2px_rgba(0,0,0,0.45)] focus-within:border-amber-400/50 transition-colors"
               >
-                <input
+                <textarea
                   ref={inputRef}
-                  type="text"
+                  rows={1}
                   value={inputVal}
-                  onChange={(e) => setInputVal(e.target.value)}
+                  onChange={(e) => {
+                    setInputVal(e.target.value);
+                    e.target.style.height = 'auto';
+                    e.target.style.height = `${Math.min(e.target.scrollHeight, 96)}px`;
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      sendPrompt(inputVal);
+                    }
+                  }}
                   placeholder="Ask Karar Matab anything..."
-                  className="flex-1 bg-transparent text-[12.5px] text-white placeholder:text-white/40 focus:outline-none"
+                  className="max-h-24 flex-1 resize-none bg-transparent py-1.5 text-[12.5px] text-white placeholder:text-white/40 focus:outline-none leading-snug"
                 />
-                <motion.button
-                  type="submit"
-                  disabled={!inputVal.trim() || isTyping}
-                  whileHover={{ scale: 1.06 }}
-                  whileTap={{ scale: 0.92 }}
-                  aria-label="Send message"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#FBBF24] to-[#EAB308] text-[#111317] shadow-[0_0_16px_rgba(251,191,36,0.42)] disabled:opacity-45 disabled:shadow-none transition-opacity cursor-pointer"
-                >
-                  <ArrowUp className="h-4 w-4 stroke-[2.5]" />
-                </motion.button>
+                {isTyping ? (
+                  <motion.button
+                    type="button"
+                    onClick={stopGenerating}
+                    whileHover={{ scale: 1.06 }}
+                    whileTap={{ scale: 0.92 }}
+                    aria-label="Stop generating"
+                    title="Stop generating"
+                    className="mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 transition-colors cursor-pointer"
+                  >
+                    <Square className="h-3.5 w-3.5 fill-current" />
+                  </motion.button>
+                ) : (
+                  <motion.button
+                    type="submit"
+                    disabled={!inputVal.trim()}
+                    whileHover={{ scale: 1.06 }}
+                    whileTap={{ scale: 0.92 }}
+                    aria-label="Send message"
+                    className="mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#FBBF24] to-[#EAB308] text-[#111317] shadow-[0_0_16px_rgba(251,191,36,0.42)] disabled:opacity-45 disabled:shadow-none transition-opacity cursor-pointer"
+                  >
+                    <ArrowUp className="h-4 w-4 stroke-[2.5]" />
+                  </motion.button>
+                )}
               </form>
             </div>
           </motion.div>

@@ -1,5 +1,8 @@
+import 'dotenv/config';
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
@@ -15,6 +18,12 @@ import {
   isSafeAssetOrHttpUrl,
   type ProductRow,
 } from './db.js';
+import {
+  builtInAiChat,
+  builtInAiRecommend,
+  builtInAiSearch,
+  type BuiltInCatalogItem,
+} from './builtInAi.js';
 import {
   supabaseUrl,
   supabaseServer,
@@ -381,6 +390,45 @@ async function getActiveSupabaseForUser(user?: AuthUser) {
   }
 
   return { client: getSupabaseForRequest(token), hasAuthContext: Boolean(token) };
+}
+
+function extractVideoUrlFromInput(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  let val = raw.trim();
+  if (!val) return '';
+
+  // If an <iframe> or <video> embed snippet was pasted, safely extract only its src URL
+  if (/<(iframe|video|source|embed)\b/i.test(val)) {
+    const srcMatch = val.match(/\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i);
+    const extracted = srcMatch?.[1] || srcMatch?.[2] || srcMatch?.[3] || '';
+    if (extracted) {
+      val = extracted
+        .trim()
+        .replace(/&amp;/gi, '&')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;/gi, "'");
+    }
+  }
+
+  if (val.startsWith('//')) {
+    val = `https:${val}`;
+  }
+  if (val.startsWith('assets/')) {
+    val = `/${val}`;
+  }
+  if (val.startsWith('/') && !val.startsWith('//')) {
+    return val;
+  }
+  if (/^data:video\/[a-zA-Z0-9.+-]+;base64,/i.test(val)) {
+    return val;
+  }
+  if (/^(javascript|vbscript|data):/i.test(val)) {
+    return '';
+  }
+  if (!/^https?:\/\//i.test(val) && /^[a-z0-9.-]+\.[a-z]{2,}(?:[/:?#]|$)/i.test(val)) {
+    val = `https://${val}`;
+  }
+  return val;
 }
 
 function normalizeAssetPath(raw: unknown, fallback = ''): string {
@@ -939,7 +987,7 @@ async function sendCustomerOrderEmail(
 }
 
 function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const apiKey = cleanEnvValue(process.env.GEMINI_API_KEY);
   if (!apiKey) return null;
   return new GoogleGenAI({
     apiKey,
@@ -949,6 +997,160 @@ function getGeminiClient(): GoogleGenAI | null {
       },
     },
   });
+}
+
+function getOpenAIConfig(): { apiKey: string; model: string; baseUrl: string } | null {
+  const apiKey = cleanEnvValue(process.env.OPENAI_API_KEY);
+  if (!apiKey) return null;
+  const model = cleanEnvValue(process.env.OPENAI_MODEL) || 'gpt-4o-mini';
+  let baseUrl = cleanEnvValue(process.env.OPENAI_BASE_URL) || 'https://api.openai.com/v1';
+  if (!/^https?:\/\//i.test(baseUrl)) {
+    baseUrl = 'https://api.openai.com/v1';
+  }
+  baseUrl = baseUrl.replace(/\/+$/, '');
+  return { apiKey, model, baseUrl };
+}
+
+type OpenAIChatMsg = { role: 'system' | 'user' | 'assistant'; content: string };
+
+async function callOpenAIChatCompletion(opts: {
+  messages: OpenAIChatMsg[];
+  jsonMode?: boolean;
+  signal?: AbortSignal;
+}): Promise<string> {
+  const cfg = getOpenAIConfig();
+  if (!cfg) {
+    throw new Error('OPENAI_API_KEY is not configured.');
+  }
+  const resp = await fetch(`${cfg.baseUrl}/chat/completions`, {
+    method: 'POST',
+    signal: opts.signal || AbortSignal.timeout(25000),
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${cfg.apiKey}`,
+    },
+    body: JSON.stringify({
+      model: cfg.model,
+      messages: opts.messages,
+      ...(opts.jsonMode ? { response_format: { type: 'json_object' } } : {}),
+    }),
+  });
+  const text = await resp.text();
+  let parsed: any = {};
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    // raw text
+  }
+  if (!resp.ok) {
+    const errMsg = parsed?.error?.message || text || `OpenAI API returned HTTP ${resp.status}`;
+    throw new Error(`OPENAI_ERROR:${resp.status}:${errMsg}`);
+  }
+  const content = String(parsed?.choices?.[0]?.message?.content ?? '').trim();
+  if (!content) {
+    throw new Error('ChatGPT returned an empty response.');
+  }
+  return content;
+}
+
+async function streamOpenAIChatCompletion(opts: {
+  messages: OpenAIChatMsg[];
+  onDelta: (delta: string) => void;
+  signal?: AbortSignal;
+}): Promise<string> {
+  const cfg = getOpenAIConfig();
+  if (!cfg) {
+    throw new Error('OPENAI_API_KEY is not configured.');
+  }
+  const resp = await fetch(`${cfg.baseUrl}/chat/completions`, {
+    method: 'POST',
+    signal: opts.signal,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${cfg.apiKey}`,
+    },
+    body: JSON.stringify({
+      model: cfg.model,
+      messages: opts.messages,
+      stream: true,
+    }),
+  });
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    let parsed: any = {};
+    try {
+      parsed = JSON.parse(errText);
+    } catch {
+      // ignore
+    }
+    const errMsg = parsed?.error?.message || errText || `OpenAI API returned HTTP ${resp.status}`;
+    throw new Error(`OPENAI_ERROR:${resp.status}:${errMsg}`);
+  }
+  if (!resp.body) {
+    throw new Error('OpenAI stream body unavailable.');
+  }
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let fullText = '';
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) continue;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === '[DONE]') continue;
+      try {
+        const chunk = JSON.parse(payload);
+        const delta = chunk?.choices?.[0]?.delta?.content;
+        if (typeof delta === 'string' && delta.length > 0) {
+          fullText += delta;
+          opts.onDelta(delta);
+        }
+      } catch {
+        // ignore partial chunk
+      }
+    }
+  }
+  return fullText.trim();
+}
+
+function formatGeminiApiError(err: unknown, fallback: string): string {
+  const rawMsg = err instanceof Error ? err.message : fallback;
+  if (rawMsg.startsWith('OPENAI_ERROR:')) {
+    const detail = rawMsg.split(':').slice(2).join(':').trim();
+    if (/invalid_api_key|incorrect api key|unauthorized/i.test(detail)) {
+      return 'Your ChatGPT API key appears invalid. Please verify OPENAI_API_KEY in Settings > Secrets.';
+    }
+    if (/insufficient_quota|exceeded your current quota|billing/i.test(detail)) {
+      return 'Your OpenAI/ChatGPT account quota is exhausted. Please check billing on platform.openai.com or update OPENAI_API_KEY in Settings > Secrets.';
+    }
+    return detail || fallback;
+  }
+
+  let cleanMsg = rawMsg;
+  try {
+    const parsedErr = JSON.parse(rawMsg);
+    if (parsedErr?.error?.message) {
+      cleanMsg = String(parsedErr.error.message);
+    }
+  } catch {
+    // rawMsg is already plain text
+  }
+  if (
+    cleanMsg.includes('PERMISSION_DENIED') ||
+    cleanMsg.includes('API_KEY_INVALID') ||
+    cleanMsg.includes('free tier is not available')
+  ) {
+    return 'Add OPENAI_API_KEY (for ChatGPT) or a billing-enabled GEMINI_API_KEY in Settings > Secrets to activate the AI Assistant.';
+  }
+  return cleanMsg || fallback;
 }
 
 function getAdminConfigRow() {
@@ -4532,7 +4734,7 @@ router.post('/admin/products', requireAdmin, async (req: AuthenticatedRequest, r
   }
 
   const image = normalizeAssetPath(p.image, '/assets/extracted/best_1.png') || '/assets/extracted/best_1.png';
-  const videoUrl = normalizeAssetPath(p.videoUrl, '');
+  const videoUrl = normalizeAssetPath(extractVideoUrlFromInput(p.videoUrl), '');
   const id =
     typeof p.id === 'string' && p.id.trim()
       ? p.id.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '-')
@@ -4665,7 +4867,8 @@ router.put('/admin/products/:id', requireAdmin, async (req: AuthenticatedRequest
 
   const p = req.body || {};
   const image = normalizeAssetPath(p.image, existingSupa.image) || existingSupa.image;
-  const videoUrl = p.videoUrl !== undefined ? normalizeAssetPath(p.videoUrl, '') : existingSupa.video_url;
+  const videoUrl =
+    p.videoUrl !== undefined ? normalizeAssetPath(extractVideoUrlFromInput(p.videoUrl), '') : existingSupa.video_url;
   const price = p.price !== undefined ? toFiniteNumber(p.price, Number(existingSupa.price)) : Number(existingSupa.price);
   if (price <= 0) {
     return res.status(400).json({ error: 'Sale price must be greater than 0.' });
@@ -5121,10 +5324,487 @@ router.get('/admin/videos', requireAdmin, async (_req: AuthenticatedRequest, res
   res.json({ videos });
 });
 
+type ServerResolvedVideo = {
+  kind: 'embed' | 'video' | 'external';
+  platform: string;
+  canonicalUrl: string;
+  embedUrl?: string;
+  streamUrl?: string;
+  thumbnailUrl?: string;
+  isVertical?: boolean;
+  canIframe?: boolean;
+};
+
+const videoResolveCache = new Map<string, { expiresAt: number; data: ServerResolvedVideo }>();
+
+function isDisallowedIpv4(ip: string): boolean {
+  const parts = ip.split('.').map((n) => Number(n));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a, b] = parts;
+  if (a === 0) return true; // 0.0.0.0/8
+  if (a === 10) return true; // 10.0.0.0/8
+  if (a === 127) return true; // 127.0.0.0/8 loopback
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local & cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 private
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16 private
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+  if (a >= 224) return true; // multicast / reserved
+  return false;
+}
+
+function isDisallowedIpAddress(rawIp: string): boolean {
+  const ip = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, '').split('%')[0];
+  if (!ip) return true;
+  const v4 = net.isIPv4(ip);
+  if (v4) return isDisallowedIpv4(ip);
+  if (!net.isIPv6(ip)) return true;
+
+  if (ip === '::' || ip === '::1') return true;
+  if (ip.startsWith('::ffff:')) {
+    const mapped = ip.slice(7);
+    if (net.isIPv4(mapped)) return isDisallowedIpv4(mapped);
+    const hexMatch = mapped.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+    if (hexMatch) {
+      const hi = parseInt(hexMatch[1], 16);
+      const lo = parseInt(hexMatch[2], 16);
+      return isDisallowedIpv4(`${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`);
+    }
+    return true;
+  }
+  const firstHextet = parseInt(ip.split(':')[0] || '0', 16);
+  if ((firstHextet & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
+  if ((firstHextet & 0xffc0) === 0xfe80) return true; // fe80::/10 link local
+  if ((firstHextet & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+  return false;
+}
+
+async function assertSafePublicExternalUrl(rawUrl: string): Promise<URL> {
+  const parsed = new URL(rawUrl);
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('Only HTTP/HTTPS URLs are supported.');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('URLs with embedded credentials are not permitted.');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host === 'metadata.google.internal' ||
+    host === 'metadata' ||
+    /^\d+$/.test(host) ||
+    /^0x[0-9a-f]+$/i.test(host)
+  ) {
+    throw new Error('Private or local hostnames are not allowed.');
+  }
+
+  if (net.isIP(host)) {
+    if (isDisallowedIpAddress(host)) {
+      throw new Error('Private or loopback IP addresses are not allowed.');
+    }
+    return parsed;
+  }
+
+  const records = await dns.lookup(host, { all: true });
+  if (!records || records.length === 0) {
+    throw new Error('Could not resolve video host.');
+  }
+  for (const rec of records) {
+    if (isDisallowedIpAddress(rec.address)) {
+      throw new Error('Target host resolves to a restricted network address.');
+    }
+  }
+  return parsed;
+}
+
+function detectPlatformEmbedFromUrl(urlStr: string): ServerResolvedVideo | null {
+  try {
+    const parsed = new URL(urlStr);
+    const host = parsed.hostname.toLowerCase();
+    const pathname = parsed.pathname;
+    const label = (() => {
+      const clean = host.replace(/^(www|m|web|clips)\./i, '');
+      const base = clean.split('.')[0] || 'Video';
+      return base.charAt(0).toUpperCase() + base.slice(1);
+    })();
+
+    if (host === 'dropbox.com' || host.endsWith('.dropbox.com') || host === 'dl.dropboxusercontent.com') {
+      const rawUrl = new URL(urlStr);
+      if (host !== 'dl.dropboxusercontent.com') {
+        rawUrl.searchParams.delete('dl');
+        rawUrl.searchParams.set('raw', '1');
+      }
+      return { kind: 'video', platform: 'Dropbox', canonicalUrl: urlStr, streamUrl: rawUrl.toString() };
+    }
+    if (/\.(mp4|webm|mov|m4v|ogv|ogg|3gp)(?:[?#].*)?$/i.test(pathname)) {
+      return { kind: 'video', platform: 'Direct Video', canonicalUrl: urlStr, streamUrl: urlStr };
+    }
+    if (host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com')) {
+      let id = '';
+      if (host === 'youtu.be') id = pathname.replace(/^\/+/, '').split('/')[0] || '';
+      else if (pathname.startsWith('/watch')) id = parsed.searchParams.get('v') || '';
+      else id = pathname.match(/^\/(?:shorts|live|embed|v)\/([a-zA-Z0-9_-]{6,})/)?.[1] || '';
+      if (id) {
+        return {
+          kind: 'embed',
+          platform: pathname.startsWith('/shorts/') ? 'YouTube Shorts' : 'YouTube',
+          canonicalUrl: urlStr,
+          embedUrl: `https://www.youtube.com/embed/${id}?rel=0`,
+          thumbnailUrl: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+          canIframe: true,
+        };
+      }
+    }
+    if (host === 'vimeo.com' || host.endsWith('.vimeo.com')) {
+      const m = pathname.match(/\/(\d+)(?:\/([a-zA-Z0-9]+))?/);
+      if (m?.[1]) {
+        return {
+          kind: 'embed',
+          platform: 'Vimeo',
+          canonicalUrl: urlStr,
+          embedUrl: `https://player.vimeo.com/video/${m[1]}${m[2] ? `?h=${m[2]}` : ''}`,
+          canIframe: true,
+        };
+      }
+    }
+    if (host === 'tiktok.com' || host.endsWith('.tiktok.com')) {
+      const m = pathname.match(/\/@[^/]+\/(?:video|photo)\/(\d+)/) || pathname.match(/\/embed\/(?:v2\/)?(\d+)/);
+      if (m?.[1]) {
+        return {
+          kind: 'embed',
+          platform: 'TikTok',
+          canonicalUrl: urlStr,
+          embedUrl: `https://www.tiktok.com/embed/v2/${m[1]}`,
+          isVertical: true,
+          canIframe: true,
+        };
+      }
+    }
+    if (host === 'instagram.com' || host.endsWith('.instagram.com')) {
+      const m = pathname.match(/^\/(?:[^/]+\/)?(reel|reels|p|tv)\/([a-zA-Z0-9_-]+)/);
+      if (m?.[2]) {
+        const seg = m[1].toLowerCase() === 'p' ? 'p' : 'reel';
+        return {
+          kind: 'embed',
+          platform: seg === 'reel' ? 'Instagram Reel' : 'Instagram',
+          canonicalUrl: urlStr,
+          embedUrl: `https://www.instagram.com/${seg}/${m[2]}/embed/`,
+          isVertical: seg === 'reel',
+          canIframe: true,
+        };
+      }
+    }
+    if (host === 'facebook.com' || host.endsWith('.facebook.com')) {
+      if (pathname.includes('/videos/') || pathname.includes('/reel/') || pathname.startsWith('/watch')) {
+        return {
+          kind: 'embed',
+          platform: pathname.includes('/reel/') ? 'Facebook Reel' : 'Facebook',
+          canonicalUrl: urlStr,
+          embedUrl: `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(urlStr)}&show_text=false&width=560`,
+          isVertical: pathname.includes('/reel/'),
+          canIframe: true,
+        };
+      }
+    }
+    if (host === 'dailymotion.com' || host.endsWith('.dailymotion.com') || host === 'dai.ly') {
+      const m = host === 'dai.ly' ? pathname.match(/^\/([a-zA-Z0-9]+)/) : pathname.match(/^\/(?:embed\/)?video\/([a-zA-Z0-9]+)/);
+      if (m?.[1]) {
+        return {
+          kind: 'embed',
+          platform: 'Dailymotion',
+          canonicalUrl: urlStr,
+          embedUrl: `https://www.dailymotion.com/embed/video/${m[1]}`,
+          canIframe: true,
+        };
+      }
+    }
+    if (host === 'drive.google.com') {
+      const id = pathname.match(/\/file\/d\/([a-zA-Z0-9_-]+)/)?.[1] || parsed.searchParams.get('id');
+      if (id) {
+        return {
+          kind: 'embed',
+          platform: 'Google Drive',
+          canonicalUrl: urlStr,
+          embedUrl: `https://drive.google.com/file/d/${id}/preview`,
+          canIframe: true,
+        };
+      }
+    }
+    if (host === 'streamable.com' || host.endsWith('.streamable.com')) {
+      const m = pathname.match(/^\/(?:e\/|o\/)?([a-zA-Z0-9]+)/);
+      if (m?.[1]) {
+        return {
+          kind: 'embed',
+          platform: 'Streamable',
+          canonicalUrl: urlStr,
+          embedUrl: `https://streamable.com/e/${m[1]}`,
+          canIframe: true,
+        };
+      }
+    }
+    if (host === 'loom.com' || host.endsWith('.loom.com')) {
+      const m = pathname.match(/^\/(?:share|embed)\/([a-zA-Z0-9]+)/);
+      if (m?.[1]) {
+        return {
+          kind: 'embed',
+          platform: 'Loom',
+          canonicalUrl: urlStr,
+          embedUrl: `https://www.loom.com/embed/${m[1]}`,
+          canIframe: true,
+        };
+      }
+    }
+    if (host.startsWith('player.') || /\/embed(?:\/|$)/i.test(pathname) || /\/player(?:\/|$)/i.test(pathname)) {
+      return { kind: 'embed', platform: label, canonicalUrl: urlStr, embedUrl: urlStr, canIframe: true };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function extractHtmlMetaContent(html: string, attrName: string, attrValue: string): string {
+  const escaped = attrValue.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re1 = new RegExp(`<meta[^>]*${attrName}=["']${escaped}["'][^>]*content=["']([^"']+)["']`, 'i');
+  const re2 = new RegExp(`<meta[^>]*content=["']([^"']+)["'][^>]*${attrName}=["']${escaped}["']`, 'i');
+  const raw = re1.exec(html)?.[1] || re2.exec(html)?.[1] || '';
+  return raw.replace(/&amp;/gi, '&').trim();
+}
+
+function resolveSafeHttpUrlRelative(candidate: string, base: string): string {
+  if (!candidate) return '';
+  try {
+    const resolved = new URL(candidate, base);
+    if (resolved.protocol === 'https:' || resolved.protocol === 'http:') {
+      return resolved.toString();
+    }
+  } catch {
+    // ignore malformed meta URL
+  }
+  return '';
+}
+
+router.get('/videos/resolve', async (req, res) => {
+  const ip = req.ip || 'unknown';
+  if (!checkSlidingRateLimit(`video-resolve:${ip}`, 30, 60_000)) {
+    return res.status(429).json({ error: 'Too many video resolve requests. Please wait a moment.' });
+  }
+
+  const rawInput = typeof req.query?.url === 'string' ? req.query.url : '';
+  const cleaned = extractVideoUrlFromInput(rawInput);
+  if (!cleaned) {
+    return res.status(400).json({ error: 'A valid video URL is required.' });
+  }
+
+  if ((cleaned.startsWith('/') && !cleaned.startsWith('//')) || /^data:video\//i.test(cleaned)) {
+    return res.json({
+      kind: 'video',
+      platform: 'Uploaded Video',
+      canonicalUrl: cleaned,
+      streamUrl: cleaned,
+    });
+  }
+
+  const cached = videoResolveCache.get(cleaned);
+  if (cached && cached.expiresAt > Date.now()) {
+    return res.json(cached.data);
+  }
+
+  const directKnown = detectPlatformEmbedFromUrl(cleaned);
+  if (directKnown) {
+    videoResolveCache.set(cleaned, { expiresAt: Date.now() + 30 * 60_000, data: directKnown });
+    return res.json(directKnown);
+  }
+
+  try {
+    let currentUrl = (await assertSafePublicExternalUrl(cleaned)).toString();
+    let finalResponse: globalThis.Response | null = null;
+
+    for (let hop = 0; hop < 4; hop++) {
+      await assertSafePublicExternalUrl(currentUrl);
+      const resp = await fetch(currentUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(4500),
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; KararMatabVideoPlayer/1.0)',
+          Accept: 'text/html,application/xhtml+xml,video/*;q=0.9,*/*;q=0.8',
+        },
+      });
+
+      if (resp.status >= 300 && resp.status < 400) {
+        const loc = resp.headers.get('location');
+        if (!loc) {
+          finalResponse = resp;
+          break;
+        }
+        const nextUrl = new URL(loc, currentUrl).toString();
+        await assertSafePublicExternalUrl(nextUrl);
+        currentUrl = nextUrl;
+
+        const knownRedirect = detectPlatformEmbedFromUrl(currentUrl);
+        if (knownRedirect) {
+          if (videoResolveCache.size > 250) videoResolveCache.clear();
+          videoResolveCache.set(cleaned, { expiresAt: Date.now() + 30 * 60_000, data: knownRedirect });
+          return res.json(knownRedirect);
+        }
+        continue;
+      }
+
+      finalResponse = resp;
+      break;
+    }
+
+    if (!finalResponse) {
+      return res.json({
+        kind: 'external',
+        platform: 'External Video',
+        canonicalUrl: currentUrl,
+        canIframe: false,
+      } satisfies ServerResolvedVideo);
+    }
+
+    const postRedirectKnown = detectPlatformEmbedFromUrl(currentUrl);
+    if (postRedirectKnown) {
+      if (videoResolveCache.size > 250) videoResolveCache.clear();
+      videoResolveCache.set(cleaned, { expiresAt: Date.now() + 30 * 60_000, data: postRedirectKnown });
+      return res.json(postRedirectKnown);
+    }
+
+    const parsedCurrent = new URL(currentUrl);
+    const hostClean = parsedCurrent.hostname.replace(/^(www|m|web)\./i, '').split('.')[0] || 'Video';
+    const platformLabel = hostClean.charAt(0).toUpperCase() + hostClean.slice(1);
+    const contentType = (finalResponse.headers.get('content-type') || '').toLowerCase();
+
+    if (contentType.startsWith('video/')) {
+      const resolved: ServerResolvedVideo = {
+        kind: 'video',
+        platform: platformLabel,
+        canonicalUrl: currentUrl,
+        streamUrl: currentUrl,
+      };
+      if (videoResolveCache.size > 250) videoResolveCache.clear();
+      videoResolveCache.set(cleaned, { expiresAt: Date.now() + 30 * 60_000, data: resolved });
+      return res.json(resolved);
+    }
+
+    const xFrame = (finalResponse.headers.get('x-frame-options') || '').toLowerCase();
+    const csp = (finalResponse.headers.get('content-security-policy') || '').toLowerCase();
+    const blocksIframe =
+      xFrame.includes('deny') ||
+      xFrame.includes('sameorigin') ||
+      /frame-ancestors\s+[^;]*(?:'none'|'self')/i.test(csp);
+
+    let html = '';
+    if (contentType.includes('text/html') || contentType.includes('application/xhtml+xml')) {
+      const reader = finalResponse.body?.getReader();
+      if (reader) {
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        while (total < 256 * 1024) {
+          const { done, value } = await reader.read();
+          if (done || !value) break;
+          chunks.push(value);
+          total += value.byteLength;
+        }
+        try {
+          await reader.cancel();
+        } catch {
+          // ignore
+        }
+        html = Buffer.concat(chunks).toString('utf8');
+      }
+    }
+
+    const ogImage = resolveSafeHttpUrlRelative(
+      extractHtmlMetaContent(html, 'property', 'og:image') ||
+        extractHtmlMetaContent(html, 'name', 'twitter:image'),
+      currentUrl
+    );
+    const ogVideoSecure = resolveSafeHttpUrlRelative(
+      extractHtmlMetaContent(html, 'property', 'og:video:secure_url') ||
+        extractHtmlMetaContent(html, 'property', 'og:video:url') ||
+        extractHtmlMetaContent(html, 'property', 'og:video') ||
+        extractHtmlMetaContent(html, 'name', 'twitter:player:stream'),
+      currentUrl
+    );
+    const ogVideoType = extractHtmlMetaContent(html, 'property', 'og:video:type').toLowerCase();
+    const twitterPlayer = resolveSafeHttpUrlRelative(
+      extractHtmlMetaContent(html, 'name', 'twitter:player'),
+      currentUrl
+    );
+    const inlineVideoSrcMatch = html.match(/<(?:video|source)\b[^>]*\bsrc=["']([^"']+)["']/i);
+    const inlineVideoSrc = resolveSafeHttpUrlRelative(inlineVideoSrcMatch?.[1] || '', currentUrl);
+
+    let result: ServerResolvedVideo;
+    const directCandidate =
+      (ogVideoSecure && (!ogVideoType || ogVideoType.startsWith('video/') || /\.(mp4|webm|mov|m4v)(?:[?#]|$)/i.test(ogVideoSecure))
+        ? ogVideoSecure
+        : '') || inlineVideoSrc;
+
+    if (directCandidate) {
+      result = {
+        kind: 'video',
+        platform: platformLabel,
+        canonicalUrl: currentUrl,
+        streamUrl: directCandidate,
+        thumbnailUrl: ogImage || undefined,
+      };
+    } else if (twitterPlayer || ogVideoSecure) {
+      result = {
+        kind: 'embed',
+        platform: platformLabel,
+        canonicalUrl: currentUrl,
+        embedUrl: twitterPlayer || ogVideoSecure,
+        thumbnailUrl: ogImage || undefined,
+        canIframe: true,
+      };
+    } else if (!blocksIframe) {
+      result = {
+        kind: 'embed',
+        platform: platformLabel,
+        canonicalUrl: currentUrl,
+        embedUrl: currentUrl,
+        thumbnailUrl: ogImage || undefined,
+        canIframe: true,
+      };
+    } else {
+      result = {
+        kind: 'external',
+        platform: platformLabel,
+        canonicalUrl: currentUrl,
+        thumbnailUrl: ogImage || undefined,
+        canIframe: false,
+      };
+    }
+
+    if (videoResolveCache.size > 250) videoResolveCache.clear();
+    videoResolveCache.set(cleaned, { expiresAt: Date.now() + 30 * 60_000, data: result });
+    return res.json(result);
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Unable to resolve video link.';
+    const status = /not allowed|only http|credentials/i.test(message) ? 400 : 200;
+    if (status === 400) {
+      return res.status(400).json({ error: message });
+    }
+    return res.json({
+      kind: 'external',
+      platform: 'External Video',
+      canonicalUrl: cleaned,
+      canIframe: false,
+    } satisfies ServerResolvedVideo);
+  }
+});
+
 router.post('/admin/videos', requireAdmin, async (req: AuthenticatedRequest, res) => {
   const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
   const caption = typeof req.body?.caption === 'string' ? req.body.caption.trim() : '';
-  let videoUrl = typeof req.body?.videoUrl === 'string' ? req.body.videoUrl.trim() : '';
+  let videoUrl = extractVideoUrlFromInput(req.body?.videoUrl);
   const thumbnailUrl = typeof req.body?.thumbnailUrl === 'string' ? req.body.thumbnailUrl.trim() : '';
   const productId = typeof req.body?.productId === 'string' ? req.body.productId.trim() : '';
 
@@ -5309,176 +5989,14 @@ router.post('/admin/test-email', requireAdmin, async (req: AuthenticatedRequest,
   });
 });
 
-// ---------- GEMINI AI ROUTES (SERVER-SIDE ONLY) ----------
-router.post('/ai/search', async (req, res) => {
-  const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
-  if (!query) {
-    return res.status(400).json({ error: 'Please enter a search query.' });
-  }
-
-  const ai = getGeminiClient();
-  if (!ai) {
-    return res.status(503).json({
-      error: 'AI Search needs GEMINI_API_KEY configured in Settings > Secrets.',
-    });
-  }
-
-  const { data: supaRows } = await supabaseServer
-    .from('products')
-    .select('id, title, category, subcategory, brand, price, description, ingredients');
-
-  const rows =
-    supaRows && supaRows.length > 0
-      ? supaRows
-      : db.prepare('SELECT id, title, category, subcategory, brand, price, description, ingredients FROM products').all();
-
-  try {
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: `Customer Query (may be English or Roman Urdu): "${query}"\n\nCatalog JSON:\n${JSON.stringify(rows)}`,
-      config: {
-        systemInstruction:
-          'You are a knowledgeable Unani Hikmat e-commerce search assistant for Karar Matab. Match the customer query (including symptoms, Roman Urdu, Urdu health goals, ingredients, or price intent) to the most relevant product IDs from the provided Catalog JSON. Always return valid JSON.',
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            matchedIds: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-              description: 'Ordered list of matching product IDs from Catalog JSON.',
-            },
-            summary: {
-              type: Type.STRING,
-              description: 'Short 1-2 sentence helpful recommendation explaining why these Unani remedies fit.',
-            },
-            suggestedTerms: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-              description: 'Up to 4 short related search keywords.',
-            },
-          },
-        },
-      },
-    });
-
-    const parsed = JSON.parse((response.text ?? '{}').trim());
-    res.json({
-      matchedIds: Array.isArray(parsed.matchedIds) ? parsed.matchedIds : [],
-      summary: typeof parsed.summary === 'string' ? parsed.summary : '',
-      suggestedTerms: Array.isArray(parsed.suggestedTerms) ? parsed.suggestedTerms : [],
-    });
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'AI search request failed.';
-    res.status(502).json({ error: message });
-  }
-});
-
-router.post('/ai/recommend', async (req, res) => {
-  const goal = typeof req.body?.goal === 'string' ? req.body.goal.trim() : 'Daily immunity, digestion & vitality';
-  const viewedTitles = Array.isArray(req.body?.viewedTitles) ? req.body.viewedTitles : [];
-  const cartTitles = Array.isArray(req.body?.cartTitles) ? req.body.cartTitles : [];
-
-  const ai = getGeminiClient();
-  if (!ai) {
-    return res.status(503).json({
-      error: 'AI Recommendations need GEMINI_API_KEY configured in Settings > Secrets.',
-    });
-  }
-
-  const { data: supaRows } = await supabaseServer
-    .from('products')
-    .select('id, title, category, price, ingredients, short_description');
-
-  const rows =
-    supaRows && supaRows.length > 0
-      ? supaRows
-      : db.prepare('SELECT id, title, category, price, ingredients, short_description FROM products').all();
-
-  try {
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: `Customer wellness goal: "${goal}"\nRecently viewed: ${JSON.stringify(viewedTitles)}\nIn bag: ${JSON.stringify(cartTitles)}\n\nCatalog:\n${JSON.stringify(rows)}`,
-      config: {
-        systemInstruction:
-          'You are Karar Matab’s Unani AI Advisor. Recommend exactly 4 complementary herbal products from Catalog that best suit the customer goal and browsing context.',
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            recommendedIds: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            reason: {
-              type: Type.STRING,
-              description: 'Concise 1-sentence personalized Hikmat insight.',
-            },
-          },
-        },
-      },
-    });
-
-    const parsed = JSON.parse((response.text ?? '{}').trim());
-    res.json({
-      recommendedIds: Array.isArray(parsed.recommendedIds) ? parsed.recommendedIds : [],
-      reason: typeof parsed.reason === 'string' ? parsed.reason : '',
-    });
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'AI recommendation failed.';
-    res.status(502).json({ error: message });
-  }
-});
-
-router.post('/ai/chat', async (req, res) => {
-  const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
-  if (!message) {
-    return res.status(400).json({ error: 'Please enter a message.' });
-  }
-
-  const ai = getGeminiClient();
-  if (!ai) {
-    return res.status(503).json({
-      error: 'AI Assistant needs GEMINI_API_KEY configured in Settings > Secrets.',
-    });
-  }
-
-  const rawHistory: unknown[] = Array.isArray(req.body?.history) ? req.body.history : [];
-  const history = rawHistory
-    .slice(-12)
-    .filter(
-      (item): item is { sender: 'user' | 'bot'; text: string } =>
-        Boolean(item) &&
-        typeof item === 'object' &&
-        ((item as { sender?: unknown }).sender === 'user' ||
-          (item as { sender?: unknown }).sender === 'bot') &&
-        typeof (item as { text?: unknown }).text === 'string' &&
-        Boolean((item as { text: string }).text.trim())
-    )
-    .map((item: { sender: 'user' | 'bot'; text: string }) => ({
-      role: item.sender === 'user' ? ('user' as const) : ('model' as const),
-      parts: [{ text: item.text.trim() }],
-    }));
-
-  const { data: supaRows } = await supabaseServer
-    .from('products')
-    .select('id, title, category, subcategory, brand, price, short_description, description, ingredients, stock');
-
-  const catalogRows =
-    supaRows && supaRows.length > 0
-      ? supaRows
-      : db
-          .prepare(
-            'SELECT id, title, category, subcategory, brand, price, short_description, description, ingredients, stock FROM products'
-          )
-          .all();
-
-  const systemInstruction = `You are the Karar Matab Unani Herbal Care AI Assistant for an authentic Pakistani Unani & Herbal e-commerce store ("Karar Matab").
+// ---------- AI ROUTES (SERVER-SIDE CHATGPT + GEMINI) ----------
+function getAiStorefrontSystemInstruction(catalogRows: unknown[]): string {
+  return `You are the Karar Matab Unani Herbal Care AI Assistant for an authentic Pakistani Unani & Herbal e-commerce store ("Karar Matab"), working just like ChatGPT with warm, clear, intelligent conversational helpfulness.
 
 CRITICAL RULES:
-1. Answer ONLY what the user actually asked — directly, accurately, and naturally. Never give generic canned greetings or unrelated answers.
-2. Match the user's language automatically: if they write in Roman Urdu (e.g., "kya", "hai", "kitne ka hai", "batao"), reply in natural Roman Urdu; if in Urdu script, reply in Urdu; if in English, reply in clear, warm English.
-3. Keep replies concise and helpful (typically 2 to 4 clear sentences, plain text without markdown **bold** stars or bullet clutter so it reads cleanly in a chat bubble).
+1. Answer ONLY what the user actually asked — directly, accurately, and naturally. You can answer general wellness questions, greet warmly, and help with any Karar Matab store task.
+2. Match the user's language automatically: if they write in Roman Urdu (e.g., "kya", "hai", "kitne ka hai", "batao", "sai", "karo"), reply in natural Roman Urdu; if in Urdu script, reply in Urdu; if in English, reply in clear, warm English.
+3. Keep replies concise, well-structured, and easy to read (typically 2 to 5 clear sentences, plain text without cluttering stars).
 4. When the user asks about products, prices, ingredients, benefits, or recommendations, use ONLY real products and prices (in Rs.) from the Store Catalog JSON below.
 5. For medical/health questions, recommend suitable Unani/herbal products from the catalog thoughtfully and suggest consulting a qualified Hakim or physician for serious conditions.
 
@@ -5492,44 +6010,395 @@ STORE DETAILS & POLICIES:
 
 LIVE STORE CATALOG JSON:
 ${JSON.stringify(catalogRows)}`;
+}
 
-  try {
-    const chat = ai.chats.create({
-      model: 'gemini-4-hydrogen',
-      history,
-      config: {
-        systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      },
-    });
+async function loadAiCatalogRows() {
+  const { data: supaRows } = await supabaseServer
+    .from('products')
+    .select('id, title, category, subcategory, brand, price, short_description, description, ingredients, stock');
 
-    const response = await chat.sendMessage({ message });
-    const reply = (response.text ?? '').trim();
-    if (!reply) {
-      return res.status(422).json({ error: 'AI returned an empty response. Please try again.' });
-    }
-    res.json({ reply });
-  } catch (err: unknown) {
-    const rawMsg = err instanceof Error ? err.message : 'AI chat request failed.';
-    let cleanMsg = rawMsg;
+  return supaRows && supaRows.length > 0
+    ? supaRows
+    : db
+        .prepare(
+          'SELECT id, title, category, subcategory, brand, price, short_description, description, ingredients, stock FROM products'
+        )
+        .all();
+}
+
+router.post('/ai/search', async (req, res) => {
+  const ip = req.ip || 'unknown';
+  if (!checkSlidingRateLimit(`ai:${ip}`, 35, 60_000)) {
+    return res.status(429).json({ error: 'Too many AI requests. Please wait a moment.' });
+  }
+
+  const query = typeof req.body?.query === 'string' ? req.body.query.trim().slice(0, 400) : '';
+  if (!query) {
+    return res.status(400).json({ error: 'Please enter a search query.' });
+  }
+
+  const openaiCfg = getOpenAIConfig();
+  const ai = getGeminiClient();
+  const rows = (await loadAiCatalogRows()) as BuiltInCatalogItem[];
+  const systemPrompt =
+    'You are a knowledgeable Unani Hikmat e-commerce search assistant for Karar Matab. Match the customer query (including symptoms, Roman Urdu, Urdu health goals, ingredients, or price intent) to the most relevant product IDs from the provided Catalog JSON. Always return valid JSON with keys: "matchedIds" (array of matching product IDs), "summary" (short 1-2 sentence recommendation matching user language), and "suggestedTerms" (up to 4 short related keywords).';
+  const userPrompt = `Customer Query (may be English or Roman Urdu): "${query}"\n\nCatalog JSON:\n${JSON.stringify(rows)}`;
+
+  if (openaiCfg) {
     try {
-      const parsedErr = JSON.parse(rawMsg);
-      if (parsedErr?.error?.message) {
-        cleanMsg = String(parsedErr.error.message);
+      const rawJson = await callOpenAIChatCompletion({
+        jsonMode: true,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+      });
+      const parsed = JSON.parse(rawJson);
+      return res.json({
+        matchedIds: Array.isArray(parsed.matchedIds) ? parsed.matchedIds : [],
+        summary: typeof parsed.summary === 'string' ? parsed.summary : '',
+        suggestedTerms: Array.isArray(parsed.suggestedTerms) ? parsed.suggestedTerms : [],
+        provider: 'chatgpt',
+      });
+    } catch {
+      // Fall through to Gemini or built-in engine
+    }
+  }
+
+  if (ai) {
+    try {
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: userPrompt,
+        config: {
+          systemInstruction: systemPrompt,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              matchedIds: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: 'Ordered list of matching product IDs from Catalog JSON.',
+              },
+              summary: {
+                type: Type.STRING,
+                description: 'Short 1-2 sentence helpful recommendation explaining why these Unani remedies fit.',
+              },
+              suggestedTerms: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: 'Up to 4 short related search keywords.',
+              },
+            },
+          },
+        },
+      });
+
+      const parsed = JSON.parse((response.text ?? '{}').trim());
+      return res.json({
+        matchedIds: Array.isArray(parsed.matchedIds) ? parsed.matchedIds : [],
+        summary: typeof parsed.summary === 'string' ? parsed.summary : '',
+        suggestedTerms: Array.isArray(parsed.suggestedTerms) ? parsed.suggestedTerms : [],
+        provider: 'gemini',
+      });
+    } catch {
+      // Fall through to built-in Karar Matab engine
+    }
+  }
+
+  return res.json(builtInAiSearch(query, rows));
+});
+
+router.post('/ai/recommend', async (req, res) => {
+  const ip = req.ip || 'unknown';
+  if (!checkSlidingRateLimit(`ai:${ip}`, 35, 60_000)) {
+    return res.status(429).json({ error: 'Too many AI requests. Please wait a moment.' });
+  }
+
+  const goal =
+    typeof req.body?.goal === 'string'
+      ? req.body.goal.trim().slice(0, 400)
+      : 'Daily immunity, digestion & vitality';
+  const viewedTitles = Array.isArray(req.body?.viewedTitles) ? req.body.viewedTitles.slice(0, 12) : [];
+  const cartTitles = Array.isArray(req.body?.cartTitles) ? req.body.cartTitles.slice(0, 12) : [];
+
+  const openaiCfg = getOpenAIConfig();
+  const ai = getGeminiClient();
+  const rows = (await loadAiCatalogRows()) as BuiltInCatalogItem[];
+  const systemPrompt =
+    'You are Karar Matab’s Unani AI Advisor. Recommend up to 4 complementary herbal products from Catalog that best suit the customer goal and browsing context. Always return valid JSON with keys: "recommendedIds" (array of product IDs) and "reason" (concise 1-sentence personalized Hikmat insight).';
+  const userPrompt = `Customer wellness goal: "${goal}"\nRecently viewed: ${JSON.stringify(viewedTitles)}\nIn bag: ${JSON.stringify(cartTitles)}\n\nCatalog:\n${JSON.stringify(rows)}`;
+
+  if (openaiCfg) {
+    try {
+      const rawJson = await callOpenAIChatCompletion({
+        jsonMode: true,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+      });
+      const parsed = JSON.parse(rawJson);
+      return res.json({
+        recommendedIds: Array.isArray(parsed.recommendedIds) ? parsed.recommendedIds : [],
+        reason: typeof parsed.reason === 'string' ? parsed.reason : '',
+        provider: 'chatgpt',
+      });
+    } catch {
+      // Fall through to Gemini or built-in engine
+    }
+  }
+
+  if (ai) {
+    try {
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: userPrompt,
+        config: {
+          systemInstruction: systemPrompt,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              recommendedIds: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              reason: {
+                type: Type.STRING,
+                description: 'Concise 1-sentence personalized Hikmat insight.',
+              },
+            },
+          },
+        },
+      });
+
+      const parsed = JSON.parse((response.text ?? '{}').trim());
+      return res.json({
+        recommendedIds: Array.isArray(parsed.recommendedIds) ? parsed.recommendedIds : [],
+        reason: typeof parsed.reason === 'string' ? parsed.reason : '',
+        provider: 'gemini',
+      });
+    } catch {
+      // Fall through to built-in Karar Matab engine
+    }
+  }
+
+  return res.json(builtInAiRecommend({ goal, viewedTitles, cartTitles }, rows));
+});
+
+router.post('/ai/chat', async (req, res) => {
+  const ip = req.ip || 'unknown';
+  if (!checkSlidingRateLimit(`ai:${ip}`, 35, 60_000)) {
+    return res.status(429).json({ error: 'Too many chat messages. Please wait a moment.' });
+  }
+
+  const message = typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 2000) : '';
+  if (!message) {
+    return res.status(400).json({ error: 'Please enter a message.' });
+  }
+
+  const openaiCfg = getOpenAIConfig();
+  const ai = getGeminiClient();
+
+  const rawHistory: unknown[] = Array.isArray(req.body?.history) ? req.body.history : [];
+  const sanitizedHistory = rawHistory
+    .slice(-12)
+    .filter(
+      (item): item is { sender: 'user' | 'bot'; text: string } =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        ((item as { sender?: unknown }).sender === 'user' ||
+          (item as { sender?: unknown }).sender === 'bot') &&
+        typeof (item as { text?: unknown }).text === 'string' &&
+        Boolean((item as { text: string }).text.trim())
+    );
+
+  const catalogRows = (await loadAiCatalogRows()) as BuiltInCatalogItem[];
+  const systemInstruction = getAiStorefrontSystemInstruction(catalogRows);
+
+  if (openaiCfg) {
+    try {
+      const reply = await callOpenAIChatCompletion({
+        messages: [
+          { role: 'system', content: systemInstruction },
+          ...sanitizedHistory.map((item) => ({
+            role: (item.sender === 'user' ? 'user' : 'assistant') as 'user' | 'assistant',
+            content: item.text.trim().slice(0, 2000),
+          })),
+          { role: 'user', content: message },
+        ],
+      });
+      return res.json({ reply, provider: 'chatgpt' });
+    } catch {
+      // Fall through to Gemini or built-in engine
+    }
+  }
+
+  if (ai) {
+    const geminiHistory = sanitizedHistory.map((item) => ({
+      role: item.sender === 'user' ? ('user' as const) : ('model' as const),
+      parts: [{ text: item.text.trim().slice(0, 2000) }],
+    }));
+
+    try {
+      const chat = ai.chats.create({
+        model: 'gemini-4-hydrogen',
+        history: geminiHistory,
+        config: {
+          systemInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+
+      const response = await chat.sendMessage({ message });
+      const reply = (response.text ?? '').trim();
+      if (reply) {
+        return res.json({ reply, provider: 'gemini' });
       }
     } catch {
-      // rawMsg is already plain text
+      // Fall through to built-in Karar Matab engine
     }
-    if (
-      cleanMsg.includes('PERMISSION_DENIED') ||
-      cleanMsg.includes('API_KEY_INVALID') ||
-      cleanMsg.includes('free tier is not available')
-    ) {
-      cleanMsg =
-        'Gemini API key needs billing enabled or a valid GEMINI_API_KEY configured in Settings > Secrets.';
-    }
-    res.status(422).json({ error: cleanMsg });
   }
+
+  return res.json(
+    builtInAiChat({
+      message,
+      history: sanitizedHistory,
+      products: catalogRows,
+    })
+  );
+});
+
+router.post('/ai/chat/stream', async (req, res) => {
+  const ip = req.ip || 'unknown';
+  if (!checkSlidingRateLimit(`ai:${ip}`, 35, 60_000)) {
+    return res.status(429).json({ error: 'Too many chat messages. Please wait a moment.' });
+  }
+
+  const message = typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 2000) : '';
+  if (!message) {
+    return res.status(400).json({ error: 'Please enter a message.' });
+  }
+
+  const openaiCfg = getOpenAIConfig();
+  const ai = getGeminiClient();
+
+  const rawHistory: unknown[] = Array.isArray(req.body?.history) ? req.body.history : [];
+  const sanitizedHistory = rawHistory
+    .slice(-12)
+    .filter(
+      (item): item is { sender: 'user' | 'bot'; text: string } =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        ((item as { sender?: unknown }).sender === 'user' ||
+          (item as { sender?: unknown }).sender === 'bot') &&
+        typeof (item as { text?: unknown }).text === 'string' &&
+        Boolean((item as { text: string }).text.trim())
+    );
+
+  const catalogRows = (await loadAiCatalogRows()) as BuiltInCatalogItem[];
+  const systemInstruction = getAiStorefrontSystemInstruction(catalogRows);
+
+  const ac = new AbortController();
+  req.on('close', () => ac.abort());
+
+  let sseStarted = false;
+  const startSse = () => {
+    if (sseStarted) return;
+    sseStarted = true;
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+  };
+
+  const emitChunk = (payload: Record<string, unknown>) => {
+    startSse();
+    res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  };
+
+  if (openaiCfg) {
+    try {
+      await streamOpenAIChatCompletion({
+        signal: ac.signal,
+        messages: [
+          { role: 'system', content: systemInstruction },
+          ...sanitizedHistory.map((item) => ({
+            role: (item.sender === 'user' ? 'user' : 'assistant') as 'user' | 'assistant',
+            content: item.text.trim().slice(0, 2000),
+          })),
+          { role: 'user', content: message },
+        ],
+        onDelta: (delta) => emitChunk({ delta, provider: 'chatgpt' }),
+      });
+      emitChunk({ done: true, provider: 'chatgpt' });
+      return res.end();
+    } catch (err) {
+      if (ac.signal.aborted) {
+        return res.end();
+      }
+      if (sseStarted) {
+        emitChunk({ error: formatGeminiApiError(err, 'ChatGPT stream failed.') });
+        return res.end();
+      }
+    }
+  }
+
+  if (ai) {
+    try {
+      const chat = ai.chats.create({
+        model: 'gemini-4-hydrogen',
+        history: sanitizedHistory.map((item) => ({
+          role: item.sender === 'user' ? ('user' as const) : ('model' as const),
+          parts: [{ text: item.text.trim().slice(0, 2000) }],
+        })),
+        config: {
+          systemInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+
+      const stream = await chat.sendMessageStream({ message });
+      for await (const chunk of stream) {
+        if (ac.signal.aborted) break;
+        const delta = chunk.text;
+        if (delta) {
+          emitChunk({ delta, provider: 'gemini' });
+        }
+      }
+      if (!ac.signal.aborted && sseStarted) {
+        emitChunk({ done: true, provider: 'gemini' });
+        return res.end();
+      }
+    } catch {
+      if (ac.signal.aborted) return res.end();
+      if (sseStarted) {
+        emitChunk({ error: 'AI response interrupted.' });
+        return res.end();
+      }
+    }
+  }
+
+  // Self-contained Karar Matab AI fallback stream when external APIs are unconfigured/unavailable
+  const builtIn = builtInAiChat({
+    message,
+    history: sanitizedHistory,
+    products: catalogRows,
+  });
+  const tokens = builtIn.reply.split(/(\s+)/);
+  for (const tok of tokens) {
+    if (ac.signal.aborted) break;
+    if (!tok) continue;
+    emitChunk({ delta: tok, provider: 'karar-builtin' });
+    await new Promise((r) => setTimeout(r, 12));
+  }
+  if (!ac.signal.aborted) {
+    emitChunk({ done: true, provider: 'karar-builtin' });
+  }
+  return res.end();
 });
 
 router.get('/health', async (_req, res) => {

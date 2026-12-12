@@ -36,6 +36,7 @@ import {
 } from '../types/store';
 import { OrderRecord } from './CartDrawer';
 import { formatCurrency } from '../i18n/translations';
+import { extractVideoUrlInput, resolveClientVideoSource } from '../utils/videoUrl';
 
 interface AdminDashboardProps {
   session: UserSession | null;
@@ -1518,10 +1519,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     e.preventDefault();
                     if (!session?.token || savingVideo) return;
                     setVideoNotice(null);
-                    if (!videoForm.title.trim() || !videoForm.videoUrl.trim()) {
+                    const normalizedUrl = extractVideoUrlInput(videoForm.videoUrl);
+                    if (!videoForm.title.trim() || !normalizedUrl) {
                       setVideoNotice({
                         type: 'error',
-                        text: 'Please provide both a video title and a video file or URL.',
+                        text: 'Please provide both a video title and a valid video link or uploaded file.',
                       });
                       return;
                     }
@@ -1533,7 +1535,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           'Content-Type': 'application/json',
                           Authorization: `Bearer ${session.token}`,
                         },
-                        body: JSON.stringify(videoForm),
+                        body: JSON.stringify({
+                          ...videoForm,
+                          videoUrl: normalizedUrl,
+                        }),
                       });
                       const data = await resp.json().catch(() => ({}));
                       if (!resp.ok) {
@@ -1608,7 +1613,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                   <div>
                     <label className="block text-[11px] font-bold text-gray-500 mb-1">
-                      Upload Video File (MP4 / WebM / MOV, max 18MB) or Paste URL *
+                      Upload Video File (MP4 / WebM / MOV, max 18MB) or Paste Any Video Link *
                     </label>
                     <div className="flex flex-col gap-2">
                       <label className="inline-flex items-center justify-center gap-2 rounded-xl border border-dashed border-[#0AA725]/60 bg-[#F7FBF6] dark:bg-[#0B160D] px-3 py-2.5 text-xs font-bold text-[#024414] dark:text-[#86EFAC] hover:bg-[#EFF9EE] transition-colors cursor-pointer">
@@ -1628,7 +1633,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             if (file.size > 18 * 1024 * 1024) {
                               setVideoNotice({
                                 type: 'error',
-                                text: 'Video file is too large (max 18MB). Use a shorter clip or paste a YouTube/MP4 link.',
+                                text: 'Video file is too large (max 18MB). Use a shorter clip or paste a video link.',
                               });
                               return;
                             }
@@ -1655,10 +1660,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             ? '[Uploaded Video File Attached]'
                             : videoForm.videoUrl
                         }
-                        onChange={(e) => setVideoForm({ ...videoForm, videoUrl: e.target.value })}
-                        placeholder="https://youtube.com/watch?v=... or https://.../video.mp4"
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          const cleaned = raw.includes('<') ? extractVideoUrlInput(raw) : raw;
+                          setVideoForm({ ...videoForm, videoUrl: cleaned || raw });
+                        }}
+                        placeholder="YouTube, TikTok, Instagram Reel, Facebook, Vimeo, Google Drive, or MP4 URL..."
                         className="w-full rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-2 text-xs text-[#142314] dark:text-white"
                       />
+                      <p className="text-[10.5px] text-gray-500 dark:text-gray-400">
+                        {videoForm.videoUrl.trim() && !videoForm.videoUrl.startsWith('data:video/')
+                          ? `Detected source: ${resolveClientVideoSource(videoForm.videoUrl).platform}`
+                          : 'Supports YouTube, Shorts, TikTok, Instagram Reels, Facebook, Vimeo, Google Drive, Dropbox, Dailymotion, Loom, Streamable, or direct MP4/WebM links.'}
+                      </p>
                     </div>
                   </div>
 
@@ -1773,32 +1787,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         No videos added yet
                       </p>
                       <p className="mt-1 text-[11px] text-gray-400">
-                        Upload a video file or paste a YouTube/MP4 link on the left to show it in your website&apos;s Video Showcase.
+                        Upload a video file or paste any video link (YouTube, TikTok, Instagram, Facebook, Drive, MP4) on the left to show it in your website&apos;s Video Showcase.
                       </p>
                     </div>
                   ) : (
                     <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
-                      {videos.map((v) => (
+                      {videos.map((v) => {
+                        const resolvedMeta = resolveClientVideoSource(v.videoUrl);
+                        const previewThumb = v.thumbnailUrl || resolvedMeta.autoThumbnailUrl;
+                        return (
                         <div
                           key={v.id}
                           className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-gray-200 dark:border-[#1E3522] bg-[#FAFBF9] dark:bg-[#0B160D] p-3"
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <div className="flex h-16 w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-black text-white">
-                              {v.videoUrl.startsWith('/assets/uploads/') ||
-                              v.videoUrl.startsWith('data:video/') ||
-                              /\.(mp4|webm|mov)(\?.*)?$/i.test(v.videoUrl) ? (
+                              {resolvedMeta.kind === 'video' && resolvedMeta.streamUrl ? (
                                 <video
-                                  src={v.videoUrl}
-                                  poster={v.thumbnailUrl}
+                                  src={resolvedMeta.streamUrl}
+                                  poster={previewThumb}
                                   muted
                                   preload="metadata"
                                   className="h-full w-full object-cover"
                                 />
-                              ) : v.thumbnailUrl ? (
+                              ) : previewThumb ? (
                                 <img
-                                  src={v.thumbnailUrl}
+                                  src={previewThumb}
                                   alt={v.title}
+                                  referrerPolicy="no-referrer"
                                   className="h-full w-full object-cover"
                                 />
                               ) : (
@@ -1816,6 +1832,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 </p>
                               )}
                               <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px]">
+                                <span className="rounded bg-gray-100 dark:bg-emerald-950/60 px-2 py-0.5 font-bold text-gray-700 dark:text-emerald-200">
+                                  {resolvedMeta.platform}
+                                </span>
                                 {v.productTitle && (
                                   <span className="rounded bg-[#EFF9EE] px-2 py-0.5 font-bold text-[#024414]">
                                     Product: {v.productTitle}
@@ -1867,7 +1886,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <span>Delete</span>
                           </button>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>

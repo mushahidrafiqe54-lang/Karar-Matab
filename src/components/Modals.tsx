@@ -30,6 +30,7 @@ import { StoreProduct, StoreSettings, CustomerReview } from '../types/store';
 import { formatCurrency } from '../i18n/translations';
 import { KraftBagVisual, AddToBagMorphButton } from './AddToBagFly';
 import { PeelCodeSticker } from './PeelCodeSticker';
+import { UniversalVideoPlayer } from './VideoShowcaseSection';
 
 interface TrackModalProps {
   isOpen: boolean;
@@ -1214,6 +1215,7 @@ export const ProductQuickViewModal: React.FC<ProductQuickViewProps> = ({
   const [revStatus, setRevStatus] = useState<string | null>(null);
   const [bagDropKey, setBagDropKey] = useState(0);
   const [justAdded, setJustAdded] = useState(false);
+  const [showInlineVideo, setShowInlineVideo] = useState(false);
   const addedTimerRef = useRef<number | null>(null);
   const modalCardRef = useRef<HTMLDivElement | null>(null);
 
@@ -1234,6 +1236,7 @@ export const ProductQuickViewModal: React.FC<ProductQuickViewProps> = ({
       setRevStatus(null);
       setBagDropKey(0);
       setJustAdded(false);
+      setShowInlineVideo(false);
       modalCardRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     }
   }, [product]);
@@ -1399,43 +1402,55 @@ export const ProductQuickViewModal: React.FC<ProductQuickViewProps> = ({
                 <div className="relative flex min-h-[250px] sm:min-h-[290px] items-stretch gap-3 overflow-visible">
                   {/* Left Product Display Tray */}
                   <div className="relative flex flex-1 items-center justify-center rounded-2xl border border-gray-200/80 dark:border-emerald-900 bg-[#F6F5EF] dark:bg-[#081A0D] p-5 overflow-hidden">
-                    <span className="absolute left-3 top-3 z-10 rounded-full bg-[#024414] px-2.5 py-0.5 text-[10.5px] font-extrabold text-[#FACC15] tabular-nums shadow-xs">
-                      -{discountPct}% OFF
-                    </span>
+                    {!showInlineVideo && (
+                      <span className="absolute left-3 top-3 z-10 rounded-full bg-[#024414] px-2.5 py-0.5 text-[10.5px] font-extrabold text-[#FACC15] tabular-nums shadow-xs">
+                        -{discountPct}% OFF
+                      </span>
+                    )}
                     {extra.videoUrl && (
-                      <a
-                        href={extra.videoUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="absolute left-3 bottom-3 z-10 inline-flex items-center gap-1 rounded-full bg-[#142314]/85 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-[#024414]"
+                      <button
+                        type="button"
+                        onClick={() => setShowInlineVideo((prev) => !prev)}
+                        className="absolute left-3 bottom-3 z-20 inline-flex items-center gap-1 rounded-full bg-[#142314]/90 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-[#024414] shadow cursor-pointer"
                       >
                         <PlayCircle className="h-3.5 w-3.5 text-[#FACC15]" />
-                        Video
-                      </a>
+                        {showInlineVideo ? 'Back to Photo' : 'Watch Video'}
+                      </button>
                     )}
 
-                    {/* Resting Product (fades cleanly back onto tray right after drop) */}
-                    <AnimatePresence mode="wait">
-                      <motion.img
-                        key={`${gallery[activeThumbIdx]}-${bagDropKey}`}
-                        initial={
-                          bagDropKey > 0
-                            ? { opacity: 0, scale: 0.82 }
-                            : { opacity: 0, scale: 0.96 }
-                        }
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={{ opacity: 0, scale: 0.96 }}
-                        transition={{
-                          delay: bagDropKey > 0 ? 0.48 : 0,
-                          duration: 0.28,
-                          ease: [0.22, 1, 0.36, 1],
-                        }}
-                        src={gallery[activeThumbIdx]}
-                        alt={product.title}
-                        referrerPolicy="no-referrer"
-                        className="max-h-[210px] sm:max-h-[245px] w-full object-contain drop-shadow-[0_12px_18px_rgba(0,0,0,0.08)]"
-                      />
-                    </AnimatePresence>
+                    {showInlineVideo && extra.videoUrl ? (
+                      <div className="absolute inset-0 z-10 bg-black">
+                        <UniversalVideoPlayer
+                          videoUrl={extra.videoUrl}
+                          title={product.title}
+                          posterUrl={gallery[0]}
+                          compact
+                        />
+                      </div>
+                    ) : (
+                      /* Resting Product (fades cleanly back onto tray right after drop) */
+                      <AnimatePresence mode="wait">
+                        <motion.img
+                          key={`${gallery[activeThumbIdx]}-${bagDropKey}`}
+                          initial={
+                            bagDropKey > 0
+                              ? { opacity: 0, scale: 0.82 }
+                              : { opacity: 0, scale: 0.96 }
+                          }
+                          animate={{ opacity: 1, scale: 1 }}
+                          exit={{ opacity: 0, scale: 0.96 }}
+                          transition={{
+                            delay: bagDropKey > 0 ? 0.48 : 0,
+                            duration: 0.28,
+                            ease: [0.22, 1, 0.36, 1],
+                          }}
+                          src={gallery[activeThumbIdx]}
+                          alt={product.title}
+                          referrerPolicy="no-referrer"
+                          className="max-h-[210px] sm:max-h-[245px] w-full object-contain drop-shadow-[0_12px_18px_rgba(0,0,0,0.08)]"
+                        />
+                      </AnimatePresence>
+                    )}
                   </div>
 
                   {/* Right Kraft Paper Bag Stage */}
