@@ -29,6 +29,15 @@
   font-variant-numeric: tabular-nums;
 }
 
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 .btn-sheen {
   position: relative;
   overflow: hidden;
@@ -153,6 +162,31 @@
 .marquee-edge-mask {
   -webkit-mask-image: linear-gradient(to right, transparent 0%, black 8%, black 92%, transparent 100%);
   mask-image: linear-gradient(to right, transparent 0%, black 8%, black 92%, transparent 100%);
+}
+
+@keyframes liquidShimmer {
+  0% {
+    background-position: 180% 0;
+  }
+  100% {
+    background-position: -80% 0;
+  }
+}
+
+.liquid-shimmer-text {
+  background-image: linear-gradient(
+    90deg,
+    rgba(20, 35, 20, 0.48) 0%,
+    rgba(20, 35, 20, 0.48) 38%,
+    rgba(2, 63, 18, 0.96) 50%,
+    rgba(20, 35, 20, 0.48) 62%,
+    rgba(20, 35, 20, 0.48) 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: liquidShimmer 2.6s linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -285,6 +285,7 @@ export default function App() {
   const [cartOpen, setCartOpen] = useState(false);
   const [cartInitialView, setCartInitialView] = useState<'bag' | 'checkout'>('bag');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mobileCategoriesOpen, setMobileCategoriesOpen] = useState(false);
 
   // Full-stack storefront state
   const [products, setProducts] = useState<StoreProduct[]>(DEFAULT_PRODUCTS);
@@ -330,11 +331,13 @@ export default function App() {
   const [quickViewProduct, setQuickViewProduct] = useState<ProductItem | StoreProduct | null>(null);
   const [openedCategoryId, setOpenedCategoryId] = useState<string | null>(null);
   const [categoriesMenuOpen, setCategoriesMenuOpen] = useState(false);
+  const categoriesNavRef = useRef<HTMLElement | null>(null);
   const [notifiedIds, setNotifiedIds] = useState<string[]>([]);
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [newsletterSaved, setNewsletterSaved] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-  const [pageLoading, setPageLoading] = useState(true);
+  const [introPhase, setIntroPhase] = useState<'slide' | 'animating' | 'done'>('slide');
+  const pageLoading = introPhase !== 'done';
   const [signInOpen, setSignInOpen] = useState(false);
   const [signInSplashOpen, setSignInSplashOpen] = useState(false);
   const signInSplashTimerRef = useRef<number | null>(null);
@@ -611,9 +614,10 @@ export default function App() {
   );
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setPageLoading(false), 5000);
+    if (introPhase !== 'animating') return;
+    const timer = window.setTimeout(() => setIntroPhase('done'), 5000);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [introPhase]);
 
   useEffect(() => {
     if (!searchOpen) return;
@@ -642,6 +646,33 @@ export default function App() {
       document.removeEventListener('mousedown', onPointerDown);
     };
   }, [searchOpen, voiceGreetingOpen, hologramSearchQuery]);
+
+  useEffect(() => {
+    if (!categoriesMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCategoriesMenuOpen(false);
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      if (categoriesNavRef.current && !categoriesNavRef.current.contains(e.target as Node)) {
+        setCategoriesMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onPointerDown);
+    };
+  }, [categoriesMenuOpen]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen]);
 
   useEffect(() => {
     const onHashChange = () => setRoute(hashToRoute(window.location.hash));
@@ -1241,7 +1272,12 @@ export default function App() {
       }`}
     >
       <ScrollProgressBar />
-      <PageLoaderOverlay visible={pageLoading} onSkip={() => setPageLoading(false)} />
+      <PageLoaderOverlay
+        visible={introPhase !== 'done'}
+        phase={introPhase === 'slide' ? 'slide' : 'animating'}
+        onSlideComplete={() => setIntroPhase('animating')}
+        onSkip={() => setIntroPhase('done')}
+      />
 
       {/* Fallback Circular Theme Wipe Overlay (browsers without View Transitions API) */}
       <AnimatePresence>
@@ -1283,11 +1319,11 @@ export default function App() {
         title="Click to track your order delivery"
         className="bg-[#023F12] text-white py-1.5 px-3 sm:px-4 text-center text-xs sm:text-[13px] font-bold tracking-[0.01em] cursor-pointer hover:bg-[#034a16] transition-colors"
       >
-        <div className="mx-auto flex max-w-[1100px] items-center justify-center gap-3">
+        <div className="mx-auto flex max-w-[1100px] items-center justify-center gap-2 sm:gap-3">
           {/* Live Driving Truck Mini-Track (Starts Immediately on Website Open) */}
           <div
             aria-hidden="true"
-            className="relative flex h-6 w-[92px] sm:w-[126px] shrink-0 items-end pb-1"
+            className="relative flex h-6 w-[74px] sm:w-[126px] shrink-0 items-end pb-1"
           >
             {/* Track Rail */}
             <div className="relative h-[2.5px] w-full rounded-full bg-white/25 overflow-hidden">
@@ -1363,14 +1399,15 @@ export default function App() {
 
       {/* 2. Sticky Main Header */}
       <header className="sticky top-0 z-40 bg-white/95 dark:bg-[#081A0D]/95 backdrop-blur-md border-b border-gray-100 dark:border-emerald-900/70 shadow-2xs">
-        <div className="mx-auto flex max-w-[1160px] items-center justify-between gap-2.5 px-3 py-2.5 sm:px-6">
-          {/* Mobile Menu Button + Brand Logo */}
-          <div className="flex items-center gap-2 shrink-0">
+        <div className="mx-auto flex max-w-[1160px] flex-wrap lg:flex-nowrap items-center justify-between gap-2 px-3 py-2 sm:px-6 sm:py-2.5">
+          {/* Zone 1: Mobile Menu Button + Brand Logo */}
+          <div className="order-1 mr-auto lg:mr-0 flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden rounded-lg p-1.5 text-[#142314] dark:text-white hover:bg-gray-100 dark:hover:bg-emerald-900"
+              className="lg:hidden inline-flex h-10 w-10 items-center justify-center rounded-lg text-[#142314] dark:text-white hover:bg-gray-100 dark:hover:bg-emerald-900 cursor-pointer"
               aria-label="Open mobile menu"
+              aria-expanded={mobileMenuOpen}
             >
               <Menu className="h-5 w-5" />
             </button>
@@ -1383,27 +1420,34 @@ export default function App() {
                 e.preventDefault();
                 navigate({ type: 'home' });
               }}
-              className="group flex items-center gap-2 shrink-0"
+              className="group flex items-center gap-1.5 sm:gap-2 shrink-0"
             >
               <img
                 src="/assets/extracted/logo_leaf.png"
                 alt="Karar Matab Logo"
                 referrerPolicy="no-referrer"
-                className="h-10 w-11 sm:h-11 sm:w-12 object-contain transition-transform duration-300 group-hover:rotate-[-4deg]"
+                className="h-9 w-10 sm:h-11 sm:w-12 object-contain transition-transform duration-300 group-hover:rotate-[-4deg]"
               />
               <div className="leading-[1.05] text-[#0C501B] dark:text-[#86EFAC]">
-                <span className="block text-[18px] sm:text-[20px] font-extrabold tracking-tight">Karar</span>
-                <span className="block text-[18px] sm:text-[20px] font-extrabold tracking-tight">Matab</span>
+                <span className="block text-[15px] min-[375px]:text-[17px] sm:text-[20px] font-extrabold tracking-tight">Karar</span>
+                <span className="block text-[15px] min-[375px]:text-[17px] sm:text-[20px] font-extrabold tracking-tight">Matab</span>
               </div>
             </motion.a>
           </div>
 
-          {/* Center Smart Search Bar + Sign In Button Right Beside It */}
-          <div ref={searchContainerRef} className="relative flex-1 flex items-center justify-end sm:justify-center gap-2 mx-1">
+          {/* Zone 2: Responsive Smart Search Bar (Drops to full-width Row 2 on mobile/tablet when open; stays centered on desktop) */}
+          <div
+            ref={searchContainerRef}
+            className={`relative flex items-center gap-2 ${
+              searchOpen
+                ? 'order-4 basis-full w-full pt-1.5 pb-0.5 justify-center lg:order-2 lg:basis-auto lg:w-auto lg:flex-1 lg:pt-0 lg:pb-0 lg:mx-2'
+                : 'order-2 justify-end lg:flex-1 lg:justify-center lg:mx-2'
+            }`}
+          >
             <motion.form
               initial={false}
               animate={{
-                width: searchOpen ? '100%' : 46,
+                width: searchOpen ? '100%' : 44,
               }}
               transition={{ type: 'spring', stiffness: 320, damping: 28 }}
               onSubmit={(e) => {
@@ -1420,8 +1464,8 @@ export default function App() {
               }}
               className={`flex items-center rounded-full transition-colors duration-300 ${
                 searchOpen
-                  ? 'max-w-[460px] border-[1.5px] border-[#0AA725] bg-white dark:bg-[#0D2112] p-[3px] pr-2.5 shadow-[0_6px_20px_rgba(10,167,37,0.16)]'
-                  : 'h-[46px] border border-transparent bg-transparent p-0 justify-center'
+                  ? 'w-full max-w-full lg:max-w-[460px] border-[1.5px] border-[#0AA725] bg-white dark:bg-[#0D2112] p-[3px] pr-2.5 shadow-[0_6px_20px_rgba(10,167,37,0.16)]'
+                  : 'h-[44px] border border-transparent bg-transparent p-0 justify-center'
               }`}
             >
               <motion.button
@@ -1444,7 +1488,7 @@ export default function App() {
                 <GlowingOrbitalRing
                   tone="emerald"
                   ringPadding="p-[3px]"
-                  innerClassName="h-9 w-9 bg-white dark:bg-[#0D2112] shadow-xs overflow-hidden"
+                  innerClassName="h-8 w-8 sm:h-9 sm:w-9 bg-white dark:bg-[#0D2112] shadow-xs overflow-hidden"
                 >
                   <AnimatePresence mode="wait" initial={false}>
                     {searchOpen ? (
@@ -1457,7 +1501,7 @@ export default function App() {
                         animate={{ opacity: 1, scale: 1, rotate: 0 }}
                         exit={{ opacity: 0, scale: 0.5, rotate: 20 }}
                         transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
-                        className="h-6 w-6 object-contain"
+                        className="h-5 w-5 sm:h-6 sm:w-6 object-contain"
                       />
                     ) : (
                       <motion.span
@@ -1468,7 +1512,7 @@ export default function App() {
                         transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
                         className="inline-flex items-center justify-center"
                       >
-                        <Search className="h-[18px] w-[18px] stroke-[2.2]" />
+                        <Search className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px] stroke-[2.2]" />
                       </motion.span>
                     )}
                   </AnimatePresence>
@@ -1553,7 +1597,7 @@ export default function App() {
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: -6, scale: 0.98 }}
                   transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
-                  className="absolute left-0 right-0 mx-auto max-w-[460px] top-full z-40 mt-1.5 rounded-xl border border-gray-200 dark:border-emerald-900 bg-white dark:bg-[#0D2112] shadow-xl overflow-hidden"
+                  className="absolute left-0 right-0 mx-auto w-full lg:max-w-[460px] top-full z-40 mt-1.5 rounded-xl border border-gray-200 dark:border-emerald-900 bg-white dark:bg-[#0D2112] shadow-xl overflow-hidden max-h-[70vh] overflow-y-auto"
                 >
                   {voiceNotice && (
                     <div className="flex items-center justify-between gap-2 bg-gray-100 dark:bg-emerald-950/90 px-3.5 py-2 text-[11px] font-medium text-gray-700 dark:text-emerald-200 border-b border-gray-200 dark:border-emerald-900">
@@ -1656,7 +1700,7 @@ export default function App() {
                                 src={item.image}
                                 alt={item.title}
                                 referrerPolicy="no-referrer"
-                                className="h-9 w-10 object-contain rounded bg-white"
+                                className="h-9 w-10 object-contain rounded bg-white shrink-0"
                               />
                               <div className="min-w-0 flex-1">
                                 <p className="truncate text-xs font-bold text-gray-900 dark:text-white">
@@ -1720,15 +1764,17 @@ export default function App() {
                 </motion.div>
               )}
             </AnimatePresence>
+          </div>
 
-            {/* Sign In & Install App Pill Buttons Right Next to Search Bar */}
+          {/* Zone 3: Account, Install App, Theme, Cart & Track Button */}
+          <div className="order-3 flex items-center gap-1.5 sm:gap-2 shrink-0">
             <motion.button
               type="button"
               whileHover={{ scale: 1.04, y: -1 }}
               whileTap={{ scale: 0.96 }}
               onClick={openSignInWithSplash}
               aria-label={session ? 'Open signed in account' : 'Sign in'}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition-colors shrink-0 cursor-pointer ${
+              className={`hidden min-[380px]:inline-flex items-center justify-center gap-1.5 rounded-full px-2 sm:px-3 py-1.5 text-xs font-bold transition-colors shrink-0 cursor-pointer ${
                 session
                   ? 'border border-[#0AA725]/40 bg-[#EFF9EE] text-[#023F12] dark:border-emerald-700 dark:bg-emerald-950 dark:text-[#86EFAC]'
                   : 'border border-gray-200 dark:border-emerald-800 bg-white dark:bg-[#0D2112] text-[#142314] dark:text-white hover:border-[#0AA725] shadow-xs'
@@ -1736,21 +1782,18 @@ export default function App() {
             >
               {session ? (
                 <>
-                  <Check className="h-3.5 w-3.5 text-[#0AA725] stroke-[3]" />
-                  <span className="max-w-[78px] truncate">{session.name.split(' ')[0]}</span>
+                  <Check className="h-3.5 w-3.5 text-[#0AA725] stroke-[3] shrink-0" />
+                  <span className="hidden sm:inline max-w-[78px] truncate">{session.name.split(' ')[0]}</span>
                 </>
               ) : (
                 <>
-                  <User className="h-3.5 w-3.5 text-[#0AA725]" />
-                  <span>Sign in</span>
+                  <User className="h-3.5 w-3.5 text-[#0AA725] shrink-0" />
+                  <span className="hidden sm:inline">Sign in</span>
                 </>
               )}
             </motion.button>
-            <PWAInstallButton />
-          </div>
 
-          {/* Right Controls: Theme, Account, Admin, Cart & Track Button */}
-          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <PWAInstallButton className="hidden md:inline-flex" />
 
             <motion.button
               type="button"
@@ -1759,7 +1802,7 @@ export default function App() {
               onClick={handleThemeToggle}
               title="Toggle Light / Dark Mode"
               aria-label="Toggle Light / Dark Mode"
-              className="relative overflow-hidden rounded-md border border-gray-200 dark:border-emerald-800 p-1.5 text-[#142314] dark:text-[#FACC15] hover:border-[#0AA725] transition-colors cursor-pointer"
+              className="hidden min-[420px]:inline-flex relative overflow-hidden rounded-md border border-gray-200 dark:border-emerald-800 p-1.5 text-[#142314] dark:text-[#FACC15] hover:border-[#0AA725] transition-colors cursor-pointer"
             >
               <AnimatePresence mode="wait" initial={false}>
                 {theme === 'light' ? (
@@ -1788,23 +1831,21 @@ export default function App() {
               </AnimatePresence>
             </motion.button>
 
-
-
             <motion.button
               ref={headerCartBtnRef}
               type="button"
               whileHover={{ scale: 1.07 }}
               whileTap={{ scale: 0.94 }}
               onClick={() => setCartOpen(true)}
-              className="relative p-0.5 text-[#142314] dark:text-white hover:text-[#023F12] transition-colors cursor-pointer"
+              className="relative p-0.5 text-[#142314] dark:text-white hover:text-[#023F12] transition-colors cursor-pointer shrink-0"
               aria-label="Open shopping cart"
             >
               <GlowingOrbitalRing
                 tone="emerald"
                 ringPadding="p-[3px]"
-                innerClassName="h-9 w-9 bg-white dark:bg-[#0D2112] shadow-xs"
+                innerClassName="h-8 w-8 sm:h-9 sm:w-9 bg-white dark:bg-[#0D2112] shadow-xs"
               >
-                <ShoppingCart className="h-[19px] w-[19px] stroke-[2.1]" />
+                <ShoppingCart className="h-[17px] w-[17px] sm:h-[19px] sm:w-[19px] stroke-[2.1]" />
               </GlowingOrbitalRing>
               <motion.span
                 key={cartCount}
@@ -1824,13 +1865,14 @@ export default function App() {
               onClick={() => openTrackModal()}
               className="btn-sheen rounded-md bg-[#0AA725] px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-[13px] font-bold text-white shadow-sm hover:bg-[#098e20] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {t.trackPackage}
+              <span className="sm:hidden">Track</span>
+              <span className="hidden sm:inline">{t.trackPackage}</span>
             </motion.button>
           </div>
         </div>
       </header>
 
-      {/* Mobile Responsive Navigation Drawer */}
+      {/* Mobile & Tablet Responsive Navigation Drawer */}
       <AnimatePresence>
         {mobileMenuOpen && (
           <motion.div
@@ -1847,95 +1889,228 @@ export default function App() {
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
               transition={{ type: 'spring', stiffness: 320, damping: 32 }}
-              className="h-full w-72 bg-white dark:bg-[#081A0D] p-5 shadow-2xl flex flex-col justify-between overflow-y-auto"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Mobile Navigation Menu"
+              className="h-full w-[min(86vw,320px)] bg-white dark:bg-[#081A0D] p-4 sm:p-5 shadow-2xl flex flex-col justify-between overflow-y-auto"
             >
               <div>
                 <div className="flex items-center justify-between border-b border-gray-200 dark:border-emerald-900 pb-3">
-                  <span className="text-base font-extrabold text-[#023F12] dark:text-[#86EFAC]">
-                    Karar Matab Menu
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <img
+                      src="/assets/extracted/logo_leaf.png"
+                      alt="Karar Matab Logo"
+                      referrerPolicy="no-referrer"
+                      className="h-7 w-7 object-contain"
+                    />
+                    <span className="text-base font-extrabold text-[#023F12] dark:text-[#86EFAC]">
+                      Karar Matab
+                    </span>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setMobileMenuOpen(false)}
-                    className="rounded p-1 hover:bg-gray-100 dark:hover:bg-emerald-900"
+                    aria-label="Close mobile menu"
+                    className="rounded-lg p-1.5 text-gray-500 hover:bg-gray-100 dark:text-emerald-200 dark:hover:bg-emerald-900 cursor-pointer"
                   >
                     <X className="h-5 w-5" />
                   </button>
                 </div>
-                <div className="mt-4 space-y-1.5 text-sm font-bold">
+
+                {/* Account & Quick Actions inside Mobile Drawer */}
+                <div className="mt-3.5 space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      openSignInWithSplash();
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-xl border border-[#CBE7C8] dark:border-emerald-800 bg-[#F7FBF6] dark:bg-emerald-950/60 px-3 py-2.5 text-left transition-colors hover:border-[#0AA725] cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#023F12] text-white shrink-0">
+                        {session ? <Check className="h-4 w-4 text-[#86EFAC]" /> : <User className="h-4 w-4" />}
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block truncate text-xs font-extrabold text-[#023F12] dark:text-[#86EFAC]">
+                          {session ? session.name : 'Sign in / Create Account'}
+                        </span>
+                        <span className="block truncate text-[11px] text-gray-500 dark:text-emerald-200/70">
+                          {session ? 'View account & orders' : 'Orders, saved herbs & rewards'}
+                        </span>
+                      </span>
+                    </span>
+                    <ChevronRight className="h-4 w-4 text-gray-400 shrink-0" />
+                  </button>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        openTrackModal();
+                      }}
+                      className="flex items-center justify-center gap-1.5 rounded-xl bg-[#0AA725] hover:bg-[#098e20] px-3 py-2 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer"
+                    >
+                      <Truck className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{t.trackPackage}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        setCartOpen(true);
+                      }}
+                      className="flex items-center justify-center gap-1.5 rounded-xl border border-gray-200 dark:border-emerald-800 bg-white dark:bg-[#0D2112] px-3 py-2 text-xs font-bold text-[#142314] dark:text-emerald-100 hover:border-[#0AA725] transition-colors cursor-pointer"
+                    >
+                      <ShoppingCart className="h-3.5 w-3.5 text-[#0AA725] shrink-0" />
+                      <span className="tabular-nums">Bag ({cartCount})</span>
+                    </button>
+                  </div>
+
+                  <PWAInstallButton className="w-full justify-center py-2" />
+                </div>
+
+                {/* Primary Navigation Links */}
+                <div className="mt-4 space-y-1 text-sm font-bold text-[#142314] dark:text-emerald-50">
                   <button
                     type="button"
                     onClick={() => navigate({ type: 'shop', query: '' })}
-                    className="flex w-full items-center gap-2 rounded-lg bg-[#EFF9EE] dark:bg-emerald-900/40 px-3 py-2 text-left text-[#024414] dark:text-[#86EFAC]"
+                    className="flex w-full items-center gap-2.5 rounded-lg bg-[#EFF9EE] dark:bg-emerald-900/40 px-3 py-2.5 text-left text-[#024414] dark:text-[#86EFAC] cursor-pointer"
                   >
-                    <SlidersHorizontal className="h-4 w-4" />
-                    {t.shopAll}
+                    <SlidersHorizontal className="h-4 w-4 shrink-0" />
+                    <span>{t.shopAll}</span>
                   </button>
+
+                  {/* Expandable Health Categories */}
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setMobileCategoriesOpen((prev) => !prev)}
+                      aria-expanded={mobileCategoriesOpen}
+                      className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left hover:bg-gray-100 dark:hover:bg-emerald-900/40 cursor-pointer"
+                    >
+                      <span>All Health Categories</span>
+                      <ChevronDown
+                        className={`h-4 w-4 transition-transform duration-200 ${
+                          mobileCategoriesOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+                    <AnimatePresence initial={false}>
+                      {mobileCategoriesOpen && (
+                        <motion.div
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          exit={{ opacity: 0, height: 0 }}
+                          className="overflow-hidden pl-2 pr-1 py-1 space-y-1"
+                        >
+                          {HEALTH_CATEGORIES.map((cat) => (
+                            <button
+                              key={cat.id}
+                              type="button"
+                              onClick={() => navigate({ type: 'category', categoryId: cat.id })}
+                              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold text-gray-700 dark:text-emerald-100 hover:bg-[#F2FBF0] dark:hover:bg-emerald-900/40 cursor-pointer"
+                            >
+                              <img
+                                src={cat.image}
+                                alt={cat.label}
+                                referrerPolicy="no-referrer"
+                                className="h-6 w-6 rounded object-contain bg-white shrink-0"
+                              />
+                              <span className="truncate">{cat.label}</span>
+                            </button>
+                          ))}
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+
                   <button
                     type="button"
                     onClick={() => navigate({ type: 'nav', pageId: 'herbal-remedies' })}
-                    className="block w-full rounded-lg px-3 py-2 text-left hover:bg-gray-100 dark:hover:bg-emerald-900/40"
+                    className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left hover:bg-gray-100 dark:hover:bg-emerald-900/40 cursor-pointer"
                   >
-                    Herbal Remedies
+                    <span>Herbal Remedies</span>
+                    <span className="text-[10px] font-extrabold text-[#0AA725]">NEW</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => navigate({ type: 'nav', pageId: 'jari-bootiyan' })}
-                    className="block w-full rounded-lg px-3 py-2 text-left hover:bg-gray-100 dark:hover:bg-emerald-900/40"
+                    className="block w-full rounded-lg px-3 py-2 text-left hover:bg-gray-100 dark:hover:bg-emerald-900/40 cursor-pointer"
                   >
                     Jari Bootiyan
                   </button>
                   <button
                     type="button"
                     onClick={() => navigate({ type: 'nav', pageId: 'custom-baskets' })}
-                    className="block w-full rounded-lg px-3 py-2 text-left hover:bg-gray-100 dark:hover:bg-emerald-900/40"
+                    className="block w-full rounded-lg bg-[#DCB555]/20 dark:bg-[#DCB555]/15 border border-[#DCB555]/40 px-3 py-2 text-left text-[#023F12] dark:text-[#FACC15] hover:bg-[#DCB555]/30 cursor-pointer"
                   >
-                    Custom Baskets
+                    Custom Wellness Basket
                   </button>
                   <button
                     type="button"
                     onClick={() => navigate({ type: 'nav', pageId: 'combo-deals' })}
-                    className="block w-full rounded-lg px-3 py-2 text-left hover:bg-gray-100 dark:hover:bg-emerald-900/40"
+                    className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left hover:bg-gray-100 dark:hover:bg-emerald-900/40 cursor-pointer"
                   >
-                    Combo Deals
+                    <span>Combo Deals</span>
+                    <span className="text-[10px] font-extrabold text-[#EF4444]">HOT</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => navigate({ type: 'nav', pageId: 'hakeem-consult' })}
-                    className="block w-full rounded-lg px-3 py-2 text-left hover:bg-gray-100 dark:hover:bg-emerald-900/40"
+                    className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left hover:bg-gray-100 dark:hover:bg-emerald-900/40 cursor-pointer"
                   >
-                    Free Hakeem Consult
+                    <span>Free Hakeem Consult</span>
+                    <span className="text-[10px] font-extrabold text-[#0AA725]">FREE</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate({ type: 'nav', pageId: 'blog' })}
+                    className="block w-full rounded-lg px-3 py-2 text-left hover:bg-gray-100 dark:hover:bg-emerald-900/40 cursor-pointer"
+                  >
+                    Herbal Blog
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate({ type: 'info', pageId: 'contact' })}
+                    className="block w-full rounded-lg px-3 py-2 text-left hover:bg-gray-100 dark:hover:bg-emerald-900/40 cursor-pointer"
+                  >
+                    Contact Us
                   </button>
                   <button
                     type="button"
                     onClick={() => navigate({ type: 'account' })}
-                    className="block w-full rounded-lg px-3 py-2 text-left hover:bg-gray-100 dark:hover:bg-emerald-900/40"
+                    className="block w-full rounded-lg px-3 py-2 text-left hover:bg-gray-100 dark:hover:bg-emerald-900/40 cursor-pointer"
                   >
                     {t.account}
                   </button>
                   <button
                     type="button"
                     onClick={() => navigate({ type: 'admin' })}
-                    className="block w-full rounded-lg px-3 py-2 text-left hover:bg-gray-100 dark:hover:bg-emerald-900/40"
+                    className="block w-full rounded-lg px-3 py-2 text-left hover:bg-gray-100 dark:hover:bg-emerald-900/40 cursor-pointer"
                   >
                     {t.admin}
                   </button>
                 </div>
               </div>
-              <div className="pt-4 border-t border-gray-200 dark:border-emerald-900 flex gap-2">
+
+              <div className="mt-4 pt-4 border-t border-gray-200 dark:border-emerald-900 flex gap-2">
                 <button
                   type="button"
                   onClick={() => setLang((prev) => (prev === 'en' ? 'ur' : 'en'))}
-                  className="flex-1 rounded-lg border border-gray-300 dark:border-emerald-800 py-2 text-xs font-bold"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-gray-300 dark:border-emerald-800 py-2 text-xs font-bold text-[#142314] dark:text-emerald-100 cursor-pointer"
                 >
-                  {lang === 'en' ? 'Switch to اردو' : 'Switch to EN'}
+                  <Languages className="h-3.5 w-3.5" />
+                  <span>{lang === 'en' ? 'اردو' : 'English'}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
-                  className="flex-1 rounded-lg border border-gray-300 dark:border-emerald-800 py-2 text-xs font-bold"
+                  onClick={handleThemeToggle}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-gray-300 dark:border-emerald-800 py-2 text-xs font-bold text-[#142314] dark:text-emerald-100 cursor-pointer"
                 >
-                  {theme === 'light' ? 'Dark Mode' : 'Light Mode'}
+                  {theme === 'light' ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5 text-[#FACC15]" />}
+                  <span>{theme === 'light' ? 'Dark Mode' : 'Light Mode'}</span>
                 </button>
               </div>
             </motion.div>
@@ -1945,115 +2120,280 @@ export default function App() {
 
       {/* 3. Secondary Navigation Bar with Mega Menu */}
       <nav
+        ref={categoriesNavRef}
         aria-label="Primary Categories"
         className="bg-[#0D4834] text-white relative z-30"
       >
-        <div className="mx-auto max-w-[1100px] px-4">
-          {/* Row 1 */}
-          <div className="flex flex-wrap items-center justify-center gap-x-5 sm:gap-x-7 text-[13px] font-semibold">
-            {NAV_ITEMS.filter((item) => item.row === 1).map((item) => {
-              if (item.isDropdown) {
-                return (
-                  <div
-                    key={item.id}
-                    className="relative"
-                    onMouseEnter={() => setCategoriesMenuOpen(true)}
-                    onMouseLeave={() => setCategoriesMenuOpen(false)}
+        <div className="mx-auto max-w-[1100px] px-3 sm:px-4">
+          {/* Mobile Single-Row Scrollable Category Bar (< md) */}
+          <div className="flex md:hidden items-center gap-2 text-[12.5px] font-semibold">
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setCategoriesMenuOpen((prev) => !prev)}
+                aria-expanded={categoriesMenuOpen}
+                className="flex items-center gap-1 py-2.5 text-[#FACC15] font-bold hover:text-[#fde047] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span>Categories</span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                    categoriesMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+              <AnimatePresence>
+                {categoriesMenuOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                    transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
+                    className="absolute left-0 top-full z-40 mt-0.5 w-[min(calc(100vw-1.5rem),420px)] max-h-[68vh] overflow-y-auto rounded-xl border border-gray-200 dark:border-emerald-900 bg-white dark:bg-[#0D2112] p-3.5 text-left text-xs text-gray-800 dark:text-emerald-100 shadow-2xl"
                   >
-                    <button
-                      type="button"
-                      onClick={() => setCategoriesMenuOpen((prev) => !prev)}
-                      className="flex items-center gap-1 py-2 text-[#FACC15] font-bold hover:text-[#fde047] transition-colors whitespace-nowrap shrink-0"
-                    >
-                      <span>{item.label}</span>
-                      <ChevronDown
-                        className={`h-3.5 w-3.5 transition-transform duration-200 ${
-                          categoriesMenuOpen ? 'rotate-180' : ''
-                        }`}
-                      />
-                    </button>
-                    <AnimatePresence>
-                      {categoriesMenuOpen && (
-                        <motion.div
-                          initial={{ opacity: 0, y: -6, scale: 0.98 }}
-                          animate={{ opacity: 1, y: 0, scale: 1 }}
-                          exit={{ opacity: 0, y: -6, scale: 0.98 }}
-                          transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
-                          className="absolute left-0 top-full z-40 mt-0.5 w-[320px] sm:w-[460px] rounded-xl border border-gray-200 dark:border-emerald-900 bg-white dark:bg-[#0D2112] p-4 text-left text-xs text-gray-800 dark:text-emerald-100 shadow-2xl"
+                    <div className="mb-2 flex items-center justify-between border-b border-gray-100 dark:border-emerald-900 pb-2">
+                      <span className="font-extrabold text-[#023F12] dark:text-[#FACC15]">
+                        Unani Health Mega Menu
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => navigate({ type: 'shop', query: '' })}
+                        className="font-bold text-[#0AA725] hover:underline cursor-pointer"
+                      >
+                        All Filters →
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-1.5">
+                      {HEALTH_CATEGORIES.map((cat) => (
+                        <a
+                          key={cat.id}
+                          href={`#/category/${cat.id}`}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            navigate({ type: 'category', categoryId: cat.id });
+                          }}
+                          className="flex items-center gap-2.5 rounded-lg p-2 font-semibold hover:bg-[#F2FBF0] dark:hover:bg-emerald-900/50 hover:text-[#0D4834] dark:hover:text-[#FACC15] transition-colors"
                         >
-                          <div className="mb-2 flex items-center justify-between border-b border-gray-100 dark:border-emerald-900 pb-2">
-                            <span className="font-extrabold text-[#023F12] dark:text-[#FACC15]">
-                              Unani Health Mega Menu
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => navigate({ type: 'shop', query: '' })}
-                              className="font-bold text-[#0AA725] hover:underline"
-                            >
-                              All Filters →
-                            </button>
-                          </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                            {HEALTH_CATEGORIES.map((cat) => (
-                              <a
-                                key={cat.id}
-                                href={`#/category/${cat.id}`}
-                                onClick={(e) => {
-                                  e.preventDefault();
-                                  navigate({ type: 'category', categoryId: cat.id });
-                                }}
-                                className="flex items-center gap-2.5 rounded-lg p-2 font-semibold hover:bg-[#F2FBF0] dark:hover:bg-emerald-900/50 hover:text-[#0D4834] dark:hover:text-[#FACC15] transition-colors"
-                              >
-                                <img
-                                  src={cat.image}
-                                  alt={cat.label}
-                                  referrerPolicy="no-referrer"
-                                  className="h-7 w-7 rounded object-contain bg-white"
-                                />
-                                <span>{cat.label}</span>
-                              </a>
-                            ))}
-                          </div>
-                          <a
-                            href="#/shop"
-                            onClick={(e) => {
-                              e.preventDefault();
-                              navigate({ type: 'shop', query: '' });
-                            }}
-                            className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-[#EFF9EE] dark:bg-emerald-950 px-4 py-2.5 text-center font-extrabold text-[#0D4834] dark:text-[#86EFAC] hover:bg-[#dff4dd] transition-colors"
-                          >
-                            <SlidersHorizontal className="h-3.5 w-3.5 text-[#0AA725]" />
-                            <span>{t.shopAll}</span>
-                            <span className="text-[#0AA725] dark:text-[#FCE014]">[AI]</span>
-                          </a>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </div>
-                );
-              }
+                          <img
+                            src={cat.image}
+                            alt={cat.label}
+                            referrerPolicy="no-referrer"
+                            className="h-7 w-7 rounded object-contain bg-white shrink-0"
+                          />
+                          <span>{cat.label}</span>
+                        </a>
+                      ))}
+                    </div>
+                    <a
+                      href="#/shop"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate({ type: 'shop', query: '' });
+                      }}
+                      className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-[#EFF9EE] dark:bg-emerald-950 px-4 py-2.5 text-center font-extrabold text-[#0D4834] dark:text-[#86EFAC] hover:bg-[#dff4dd] transition-colors"
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5 text-[#0AA725]" />
+                      <span>{t.shopAll}</span>
+                      <span className="text-[#0AA725] dark:text-[#FCE014]">[AI]</span>
+                    </a>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
 
-              if (item.isHighlight) {
+            <span className="h-4 w-px bg-white/25 shrink-0" aria-hidden="true" />
+
+            <div className="flex flex-1 items-center gap-3.5 overflow-x-auto no-scrollbar py-2">
+              {NAV_ITEMS.filter((item) => !item.isDropdown).map((item) => {
+                const isActive = route.type === 'nav' && route.pageId === item.id;
+                if (item.isHighlight) {
+                  return (
+                    <a
+                      key={item.id}
+                      href={`#/${item.id}`}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate({ type: 'nav', pageId: 'custom-baskets' });
+                      }}
+                      className={`btn-sheen rounded-md bg-[#DCB555] px-2.5 py-1 text-[12px] text-[#111812] font-bold hover:bg-[#e5bf60] transition-colors whitespace-nowrap shrink-0 ${
+                        isActive ? 'ring-2 ring-white/50' : ''
+                      }`}
+                    >
+                      {item.label}
+                    </a>
+                  );
+                }
                 return (
                   <a
                     key={item.id}
                     href={`#/${item.id}`}
+                    data-active={isActive ? 'true' : 'false'}
                     onClick={(e) => {
                       e.preventDefault();
-                      navigate({ type: 'nav', pageId: 'custom-baskets' });
+                      navigate({
+                        type: 'nav',
+                        pageId: item.id as
+                          | 'herbal-remedies'
+                          | 'jari-bootiyan'
+                          | 'combo-deals'
+                          | 'hakeem-consult'
+                          | 'blog',
+                      });
                     }}
-                    className={`btn-sheen bg-[#DCB555] px-4 py-2 text-[#111812] font-semibold hover:bg-[#e5bf60] transition-all duration-200 whitespace-nowrap shrink-0 ${
-                      route.type === 'nav' && route.pageId === 'custom-baskets'
-                        ? 'ring-2 ring-inset ring-[#111812]/30'
-                        : ''
+                    className={`py-0.5 transition-colors whitespace-nowrap shrink-0 ${
+                      isActive ? 'text-[#FACC15]' : 'text-white/95 hover:text-[#FACC15]'
                     }`}
                   >
-                    {item.label}
+                    <span>{item.label}</span>
+                    {item.tag && (
+                      <span className={`ml-1 text-[10px] font-bold ${item.tagColor}`}>
+                        {item.tag}
+                      </span>
+                    )}
                   </a>
                 );
-              }
+              })}
+            </div>
+          </div>
 
-              return (
+          {/* Tablet & Desktop 2-Row Navigation (>= md) */}
+          <div className="hidden md:block">
+            {/* Row 1 */}
+            <div className="flex flex-wrap items-center justify-center gap-x-4 lg:gap-x-7 text-[12.5px] lg:text-[13px] font-semibold">
+              {NAV_ITEMS.filter((item) => item.row === 1).map((item) => {
+                if (item.isDropdown) {
+                  return (
+                    <div
+                      key={item.id}
+                      className="relative"
+                      onMouseEnter={() => setCategoriesMenuOpen(true)}
+                      onMouseLeave={() => setCategoriesMenuOpen(false)}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setCategoriesMenuOpen((prev) => !prev)}
+                        aria-expanded={categoriesMenuOpen}
+                        className="flex items-center gap-1 py-2 text-[#FACC15] font-bold hover:text-[#fde047] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <span>{item.label}</span>
+                        <ChevronDown
+                          className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                            categoriesMenuOpen ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+                      <AnimatePresence>
+                        {categoriesMenuOpen && (
+                          <motion.div
+                            initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                            animate={{ opacity: 1, y: 0, scale: 1 }}
+                            exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                            transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
+                            className="absolute left-0 top-full z-40 mt-0.5 w-[min(calc(100vw-2rem),460px)] max-h-[72vh] overflow-y-auto rounded-xl border border-gray-200 dark:border-emerald-900 bg-white dark:bg-[#0D2112] p-4 text-left text-xs text-gray-800 dark:text-emerald-100 shadow-2xl"
+                          >
+                            <div className="mb-2 flex items-center justify-between border-b border-gray-100 dark:border-emerald-900 pb-2">
+                              <span className="font-extrabold text-[#023F12] dark:text-[#FACC15]">
+                                Unani Health Mega Menu
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => navigate({ type: 'shop', query: '' })}
+                                className="font-bold text-[#0AA725] hover:underline cursor-pointer"
+                              >
+                                All Filters →
+                              </button>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                              {HEALTH_CATEGORIES.map((cat) => (
+                                <a
+                                  key={cat.id}
+                                  href={`#/category/${cat.id}`}
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    navigate({ type: 'category', categoryId: cat.id });
+                                  }}
+                                  className="flex items-center gap-2.5 rounded-lg p-2 font-semibold hover:bg-[#F2FBF0] dark:hover:bg-emerald-900/50 hover:text-[#0D4834] dark:hover:text-[#FACC15] transition-colors"
+                                >
+                                  <img
+                                    src={cat.image}
+                                    alt={cat.label}
+                                    referrerPolicy="no-referrer"
+                                    className="h-7 w-7 rounded object-contain bg-white shrink-0"
+                                  />
+                                  <span>{cat.label}</span>
+                                </a>
+                              ))}
+                            </div>
+                            <a
+                              href="#/shop"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                navigate({ type: 'shop', query: '' });
+                              }}
+                              className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-[#EFF9EE] dark:bg-emerald-950 px-4 py-2.5 text-center font-extrabold text-[#0D4834] dark:text-[#86EFAC] hover:bg-[#dff4dd] transition-colors"
+                            >
+                              <SlidersHorizontal className="h-3.5 w-3.5 text-[#0AA725]" />
+                              <span>{t.shopAll}</span>
+                              <span className="text-[#0AA725] dark:text-[#FCE014]">[AI]</span>
+                            </a>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+                  );
+                }
+
+                if (item.isHighlight) {
+                  return (
+                    <a
+                      key={item.id}
+                      href={`#/${item.id}`}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate({ type: 'nav', pageId: 'custom-baskets' });
+                      }}
+                      className={`btn-sheen bg-[#DCB555] px-3 lg:px-4 py-2 text-[#111812] font-semibold hover:bg-[#e5bf60] transition-all duration-200 whitespace-nowrap shrink-0 ${
+                        route.type === 'nav' && route.pageId === 'custom-baskets'
+                          ? 'ring-2 ring-inset ring-[#111812]/30'
+                          : ''
+                      }`}
+                    >
+                      {item.label}
+                    </a>
+                  );
+                }
+
+                return (
+                  <a
+                    key={item.id}
+                    href={`#/${item.id}`}
+                    data-active={route.type === 'nav' && route.pageId === item.id ? 'true' : 'false'}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigate({
+                        type: 'nav',
+                        pageId: item.id as 'herbal-remedies' | 'jari-bootiyan' | 'combo-deals',
+                      });
+                    }}
+                    className={`nav-link-underline py-2 transition-all duration-200 hover:-translate-y-[1px] whitespace-nowrap shrink-0 ${
+                      route.type === 'nav' && route.pageId === item.id
+                        ? 'text-[#FACC15]'
+                        : 'text-white hover:text-[#FACC15]'
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                    {item.tag && (
+                      <span className={`ml-1.5 font-semibold ${item.tagColor}`}>
+                        {item.tag}
+                      </span>
+                    )}
+                  </a>
+                );
+              })}
+            </div>
+
+            {/* Row 2 */}
+            <div className="flex flex-wrap items-center justify-center gap-x-6 pb-2 pt-0.5 text-[12.5px] lg:text-[13px] font-semibold">
+              {NAV_ITEMS.filter((item) => item.row === 2).map((item) => (
                 <a
                   key={item.id}
                   href={`#/${item.id}`}
@@ -2062,10 +2402,10 @@ export default function App() {
                     e.preventDefault();
                     navigate({
                       type: 'nav',
-                      pageId: item.id as 'herbal-remedies' | 'jari-bootiyan' | 'combo-deals',
+                      pageId: item.id as 'hakeem-consult' | 'blog',
                     });
                   }}
-                  className={`nav-link-underline py-2 transition-all duration-200 hover:-translate-y-[1px] whitespace-nowrap shrink-0 ${
+                  className={`nav-link-underline py-1 transition-all duration-200 hover:-translate-y-[1px] whitespace-nowrap shrink-0 ${
                     route.type === 'nav' && route.pageId === item.id
                       ? 'text-[#FACC15]'
                       : 'text-white hover:text-[#FACC15]'
@@ -2078,38 +2418,8 @@ export default function App() {
                     </span>
                   )}
                 </a>
-              );
-            })}
-          </div>
-
-          {/* Row 2 */}
-          <div className="flex flex-wrap items-center justify-center gap-x-6 pb-2 pt-0.5 text-[13px] font-semibold">
-            {NAV_ITEMS.filter((item) => item.row === 2).map((item) => (
-              <a
-                key={item.id}
-                href={`#/${item.id}`}
-                data-active={route.type === 'nav' && route.pageId === item.id ? 'true' : 'false'}
-                onClick={(e) => {
-                  e.preventDefault();
-                  navigate({
-                    type: 'nav',
-                    pageId: item.id as 'hakeem-consult' | 'blog',
-                  });
-                }}
-                className={`nav-link-underline py-1 transition-all duration-200 hover:-translate-y-[1px] whitespace-nowrap shrink-0 ${
-                  route.type === 'nav' && route.pageId === item.id
-                    ? 'text-[#FACC15]'
-                    : 'text-white hover:text-[#FACC15]'
-                }`}
-              >
-                <span>{item.label}</span>
-                {item.tag && (
-                  <span className={`ml-1.5 font-semibold ${item.tagColor}`}>
-                    {item.tag}
-                  </span>
-                )}
-              </a>
-            ))}
+              ))}
+            </div>
           </div>
         </div>
       </nav>
@@ -2246,7 +2556,7 @@ export default function App() {
       >
         <FloatingBotanicalBackdrop variant="hero" />
 
-        <div className="relative mx-auto flex max-w-[1160px] items-center justify-between px-10 py-6 sm:px-14 md:py-7 min-h-[235px] sm:min-h-[268px] lg:min-h-[280px]">
+        <div className="relative mx-auto flex max-w-[1160px] flex-col md:flex-row items-center justify-between gap-4 md:gap-6 px-9 pt-5 pb-9 sm:px-14 md:py-7 min-h-[268px] lg:min-h-[290px]">
           {/* Left Arrow */}
           <motion.button
             type="button"
@@ -2256,14 +2566,14 @@ export default function App() {
               setHeroIdx((prev) => (prev - 1 + HERO_SLIDES.length) % HERO_SLIDES.length)
             }
             aria-label="Previous hero slide"
-            className="absolute left-2 sm:left-3 top-1/2 -translate-y-1/2 z-20 flex h-8 w-8 items-center justify-center rounded-full bg-black/35 text-white hover:bg-black/65 transition-colors"
+            className="absolute left-1.5 sm:left-3 top-1/2 -translate-y-1/2 z-20 flex h-8 w-8 items-center justify-center rounded-full bg-black/35 text-white hover:bg-black/65 transition-colors cursor-pointer"
           >
             <ChevronLeft className="h-5 w-5" />
           </motion.button>
 
           {/* Left Copy & Scalloped Discount Badge */}
-          <div className="relative z-20 flex flex-col items-start max-w-[560px]">
-            <div className="relative flex items-center gap-4 sm:gap-5">
+          <div className="relative z-20 flex w-full md:w-[54%] lg:w-auto flex-col items-start max-w-[560px]">
+            <div className="relative flex items-center gap-2.5 min-[400px]:gap-4 sm:gap-5">
               <div className="relative min-w-0">
                 <AnimatePresence mode="popLayout">
                   <motion.h1
@@ -2276,7 +2586,7 @@ export default function App() {
                       visible: {},
                       exit: {},
                     }}
-                    className="text-[28px] sm:text-[38px] md:text-[42px] font-extrabold leading-[1.06] tracking-tight text-white pointer-events-none"
+                    className="text-[clamp(22px,6.2vw,42px)] md:text-[34px] lg:text-[42px] font-extrabold leading-[1.06] tracking-tight text-white pointer-events-none"
                   >
                     <KineticScatterLine
                       text={slide.titleLine1}
@@ -2333,7 +2643,7 @@ export default function App() {
                     }
                   }}
                   aria-label={`${slide.badgeTop} ${slide.badgeValue} ${slide.badgeBottom}`}
-                  className="relative flex h-20 w-20 sm:h-24 sm:w-24 shrink-0 items-center justify-center select-none cursor-pointer focus:outline-none"
+                  className="relative flex h-16 w-16 min-[400px]:h-20 min-[400px]:w-20 sm:h-24 sm:w-24 shrink-0 items-center justify-center select-none cursor-pointer focus:outline-none"
                 >
                   <motion.div
                     animate={{ scale: [1, 1.035, 1] }}
@@ -2362,13 +2672,13 @@ export default function App() {
                       />
                     </motion.svg>
                     <div className="relative z-10 flex flex-col items-center leading-none text-[#111111]">
-                      <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider">
+                      <span className="text-[8px] min-[400px]:text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider">
                         {slide.badgeTop}
                       </span>
-                      <span className="text-[22px] sm:text-[26px] font-black tracking-tight tabular-nums">
+                      <span className="text-[17px] min-[400px]:text-[22px] sm:text-[26px] font-black tracking-tight tabular-nums">
                         {slide.badgeValue}
                       </span>
-                      <span className="text-[11px] sm:text-[12px] font-extrabold uppercase">
+                      <span className="text-[9px] min-[400px]:text-[11px] sm:text-[12px] font-extrabold uppercase">
                         {slide.badgeBottom}
                       </span>
                     </div>
@@ -2382,10 +2692,15 @@ export default function App() {
                 type="button"
                 whileHover={{ y: -2, scale: 1.02 }}
                 whileTap={{ scale: 0.97 }}
-                onClick={() =>
-                  document.getElementById('todays-deals')?.scrollIntoView({ behavior: 'smooth' })
-                }
-                className="btn-sheen rounded-md bg-[#FDE524] px-5 py-2 text-xs sm:text-[13px] font-extrabold text-[#10200F] shadow hover:bg-[#f2d614] transition-colors whitespace-nowrap"
+                onClick={() => {
+                  const dealsEl = document.getElementById('todays-deals');
+                  if (dealsEl) {
+                    dealsEl.scrollIntoView({ behavior: 'smooth' });
+                  } else {
+                    navigate({ type: 'shop', query: '' });
+                  }
+                }}
+                className="btn-sheen rounded-lg bg-[#FACC15] px-5 py-3 text-xs sm:text-[13px] font-bold text-[#111111] shadow-sm hover:bg-[#FDE047] transition-colors whitespace-nowrap cursor-pointer"
               >
                 {slide.primaryCta}
               </motion.button>
@@ -2400,15 +2715,42 @@ export default function App() {
                     setActiveBasket(CUSTOM_BASKETS[0]);
                   }
                 }}
-                className="btn-sheen rounded-md border border-[#E7E98A]/70 bg-[#074B18]/80 px-5 py-2 text-xs sm:text-[13px] font-semibold text-white hover:bg-[#095d1e] transition-colors whitespace-nowrap"
+                className="btn-sheen rounded-full border border-[#E7E98A]/70 bg-[#074B18]/80 px-5 py-3 text-xs sm:text-[13px] font-semibold text-white hover:bg-[#095d1e] transition-colors whitespace-nowrap cursor-pointer"
               >
                 {slide.secondaryCta}
               </motion.button>
             </div>
           </div>
 
-          {/* Right Product Collage — Full-Height with Soft Blurred Left-Edge Fade & Smooth Reveal */}
-          <div className="hidden md:block absolute inset-y-0 right-0 w-[60%] max-w-[660px] pointer-events-none select-none overflow-hidden">
+          {/* Mobile & Small Tablet Responsive Product Image Showcase (< md) */}
+          <div className="md:hidden relative z-10 w-full max-w-[500px] mx-auto aspect-[2/1] overflow-hidden rounded-2xl select-none pointer-events-none">
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={`mobile-${slide.id}`}
+                initial={{ opacity: 0, scale: 1.03 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
+                className="absolute inset-0"
+              >
+                <img
+                  src={slide.image}
+                  alt="Karar Matab Pure Herbal Jars and Remedies"
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover object-center"
+                  style={{
+                    maskImage:
+                      'radial-gradient(ellipse 94% 92% at 50% 50%, black 66%, transparent 100%)',
+                    WebkitMaskImage:
+                      'radial-gradient(ellipse 94% 92% at 50% 50%, black 66%, transparent 100%)',
+                  }}
+                />
+              </motion.div>
+            </AnimatePresence>
+          </div>
+
+          {/* Tablet & Desktop Right Product Collage (>= md) — Full-Height with Soft Blurred Left-Edge Fade */}
+          <div className="hidden md:block absolute inset-y-0 right-0 w-[52%] lg:w-[58%] xl:w-[60%] max-w-[660px] pointer-events-none select-none overflow-hidden">
             <AnimatePresence mode="wait">
               <motion.div
                 key={slide.id}
@@ -2458,7 +2800,7 @@ export default function App() {
             whileTap={{ scale: 0.92 }}
             onClick={() => setHeroIdx((prev) => (prev + 1) % HERO_SLIDES.length)}
             aria-label="Next hero slide"
-            className="absolute right-2 sm:right-3 top-1/2 -translate-y-1/2 z-20 flex h-8 w-8 items-center justify-center rounded-full bg-black/35 text-white hover:bg-black/65 transition-colors"
+            className="absolute right-1.5 sm:right-3 top-1/2 -translate-y-1/2 z-20 flex h-8 w-8 items-center justify-center rounded-full bg-black/35 text-white hover:bg-black/65 transition-colors cursor-pointer"
           >
             <ChevronRight className="h-5 w-5" />
           </motion.button>
@@ -3420,7 +3762,7 @@ export default function App() {
                       transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
                       className="group flex items-center gap-3.5 rounded-xl border border-[#DFB963] dark:border-emerald-800 bg-[#ECCB79] dark:bg-[#0D2112] p-3 shadow-xs hover:shadow-md transition-shadow"
                     >
-                      <div className="flex h-[96px] w-[112px] shrink-0 items-center justify-center rounded-lg bg-white p-1.5 shadow-xs overflow-hidden">
+                      <div className="flex h-[84px] w-[90px] sm:h-[96px] sm:w-[112px] shrink-0 items-center justify-center rounded-lg bg-white p-1.5 shadow-xs overflow-hidden">
                         <img
                           src={item.image}
                           alt={item.title}

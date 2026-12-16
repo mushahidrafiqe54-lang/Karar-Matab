@@ -166,7 +166,7 @@ export const HologramSearchOverlay: React.FC<HologramSearchOverlayProps> = ({
           </motion.div>
 
           {/* 3D Rotating Hologram Sphere + Orbital Ring + Centered Karar Matab Emblem */}
-          <div className="relative flex h-64 w-64 sm:h-72 sm:w-72 items-center justify-center">
+          <div className="relative flex h-[min(62vw,52dvh,288px)] w-[min(62vw,52dvh,288px)] min-h-[190px] min-w-[190px] items-center justify-center">
             {/* Wireframe Globe SVG */}
             <motion.svg
               viewBox="0 0 260 260"
@@ -236,7 +236,7 @@ export const HologramSearchOverlay: React.FC<HologramSearchOverlayProps> = ({
             <motion.div
               animate={{ rotateZ: [-14, 14, -14], scale: [0.98, 1.03, 0.98] }}
               transition={{ duration: 3.2, repeat: Infinity, ease: 'easeInOut' }}
-              className="pointer-events-none absolute h-20 w-[330px] sm:w-[370px] rounded-[100%] border-2 border-cyan-300/75 shadow-[0_0_24px_rgba(34,211,238,0.65)]"
+              className="pointer-events-none absolute h-16 sm:h-20 w-[min(86vw,370px)] rounded-[100%] border-2 border-cyan-300/75 shadow-[0_0_24px_rgba(34,211,238,0.65)]"
             />
 
             {/* Center Glowing Karar Matab Badge */}
@@ -260,20 +260,20 @@ export const HologramSearchOverlay: React.FC<HologramSearchOverlayProps> = ({
           </div>
 
           {/* Bottom Pedestal Rings */}
-          <div className="relative -mt-3 flex h-14 w-72 items-center justify-center">
+          <div className="relative -mt-3 flex h-12 sm:h-14 w-[min(74vw,288px)] items-center justify-center">
             <motion.div
               animate={{ scale: [0.96, 1.04, 0.96], opacity: [0.55, 0.95, 0.55] }}
               transition={{ duration: 1.6, repeat: Infinity, ease: 'easeInOut' }}
-              className="h-10 w-64 rounded-[100%] border-2 border-cyan-400/70 shadow-[0_0_24px_rgba(34,211,238,0.6)]"
+              className="h-9 sm:h-10 w-[min(66vw,256px)] rounded-[100%] border-2 border-cyan-400/70 shadow-[0_0_24px_rgba(34,211,238,0.6)]"
             />
-            <div className="absolute h-6 w-44 rounded-[100%] border border-cyan-200/60" />
+            <div className="absolute h-5 sm:h-6 w-[min(46vw,176px)] rounded-[100%] border border-cyan-200/60" />
           </div>
 
           {/* Spoken Query Label */}
           <motion.p
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            className="mt-4 rounded-full border border-cyan-400/30 bg-[#071A27]/90 px-5 py-2 text-xs sm:text-sm font-semibold text-cyan-100 shadow-lg"
+            className="mt-4 max-w-full text-center rounded-full border border-cyan-400/30 bg-[#071A27]/90 px-5 py-2 text-xs sm:text-sm font-semibold text-cyan-100 shadow-lg"
           >
             Searching for <span className="font-extrabold text-white">&ldquo;{query}&rdquo;</span>...
           </motion.p>

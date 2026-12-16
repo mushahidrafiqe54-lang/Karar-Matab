@@ -26,6 +26,7 @@ import { CategoryIcon } from './CategoryIcons';
 
 import { StoreProduct, StoreSettings } from '../types/store';
 import { formatCurrency } from '../i18n/translations';
+import { FormspreeContactForm, FORMSPREE_ENDPOINT } from './FormspreeContactForm';
 
 export type PageRoute =
   | { type: 'home' }
@@ -766,17 +767,34 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
                   setConsultError(null);
                   setConsultSubmitting(true);
                   try {
+                    const payload = { ...consultForm };
                     const resp = await fetch('/api/consultations', {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify(consultForm),
+                      body: JSON.stringify(payload),
                     });
                     const data = await resp.json().catch(() => ({}));
                     if (!resp.ok) {
                       setConsultError(data.error || 'Could not submit consultation request.');
                       return;
                     }
-                    setConsultSubmitted(data.referenceId || 'HKM-RECEIVED');
+                    const refId = data.referenceId || 'HKM-RECEIVED';
+                    fetch(FORMSPREE_ENDPOINT, {
+                      method: 'POST',
+                      headers: {
+                        Accept: 'application/json',
+                        'Content-Type': 'application/json',
+                      },
+                      body: JSON.stringify({
+                        _subject: `Free Hakeem Consultation (${refId})`,
+                        referenceId: refId,
+                        name: payload.name,
+                        phone: payload.phone,
+                        concern: payload.concern,
+                        message: payload.symptoms,
+                      }),
+                    }).catch(() => {});
+                    setConsultSubmitted(refId);
                     setConsultForm({ name: '', phone: '', concern: 'Piles & Gut Care', symptoms: '' });
                   } catch {
                     setConsultError('Network error while submitting request. Please try again.');
@@ -847,9 +865,10 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
                 </div>
                 <button
                   type="submit"
-                  className="w-full rounded-md bg-[#0AA725] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#098d20]"
+                  disabled={consultSubmitting}
+                  className="w-full rounded-md bg-[#0AA725] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#098d20] disabled:opacity-60 cursor-pointer"
                 >
-                  Book Free Hakeem Consultation
+                  {consultSubmitting ? 'Submitting Consultation...' : 'Book Free Hakeem Consultation'}
                 </button>
               </form>
             )}
@@ -969,12 +988,13 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
   };
 
   const pageData = infoMap[route.pageId] || infoMap.about;
+  const isContactPage = route.pageId === 'contact';
 
   return (
-    <div className="bg-white pb-12">
+    <div className="bg-white dark:bg-[#06140A] pb-12">
       <BackBar breadcrumb={pageData.title} />
       <div className="bg-[#023F12] text-white px-4 py-8">
-        <div className="mx-auto max-w-[900px]">
+        <div className="mx-auto max-w-[1000px]">
           <div className="flex items-center gap-2 text-[#FCE014] text-xs font-bold uppercase tracking-wider">
             <Sparkles className="h-4 w-4" />
             Karar Matab Care
@@ -983,31 +1003,41 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
           <p className="mt-2 text-sm text-white/85">{pageData.subtitle}</p>
         </div>
       </div>
-      <div className="mx-auto max-w-[900px] px-4 pt-8 space-y-3">
-        {pageData.points.map((pt, idx) => (
-          <motion.div
-            key={pt}
-            initial={{ opacity: 0, x: -12 }}
-            whileInView={{ opacity: 1, x: 0 }}
-            viewport={{ once: true, amount: 0.15 }}
-            whileHover={{ x: 4 }}
-            transition={{ duration: 0.3, delay: idx * 0.06, ease: EASE_OUT_EXPO }}
-            className="flex items-start gap-3 rounded-xl border border-gray-200 bg-[#F9FCF8] p-4 hover:border-[#0AA725]/60 transition-colors"
-          >
-            <CheckCircle2 className="h-5 w-5 shrink-0 text-[#0AA725] mt-0.5" />
-            <p className="text-sm text-gray-800">{pt}</p>
-          </motion.div>
-        ))}
-        <div className="pt-4">
-          <motion.button
-            type="button"
-            whileHover={{ y: -1.5 }}
-            whileTap={{ scale: 0.96 }}
-            onClick={() => onNavigate({ type: 'nav', pageId: 'herbal-remedies' })}
-            className="btn-sheen rounded-md bg-[#023F12] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#055719] transition-colors"
-          >
-            Browse All Herbal Remedies
-          </motion.button>
+      <div className="mx-auto max-w-[1000px] px-4 pt-8">
+        <div className={isContactPage ? 'grid grid-cols-1 lg:grid-cols-12 gap-6 items-start' : 'space-y-3'}>
+          <div className={isContactPage ? 'lg:col-span-5 space-y-3' : 'space-y-3'}>
+            {pageData.points.map((pt, idx) => (
+              <motion.div
+                key={pt}
+                initial={{ opacity: 0, x: -12 }}
+                whileInView={{ opacity: 1, x: 0 }}
+                viewport={{ once: true, amount: 0.15 }}
+                whileHover={{ x: 4 }}
+                transition={{ duration: 0.3, delay: idx * 0.06, ease: EASE_OUT_EXPO }}
+                className="flex items-start gap-3 rounded-xl border border-gray-200 dark:border-emerald-900 bg-[#F9FCF8] dark:bg-[#0D2112] p-4 hover:border-[#0AA725]/60 transition-colors"
+              >
+                <CheckCircle2 className="h-5 w-5 shrink-0 text-[#0AA725] mt-0.5" />
+                <p className="text-sm text-gray-800 dark:text-emerald-100">{pt}</p>
+              </motion.div>
+            ))}
+            <div className="pt-2">
+              <motion.button
+                type="button"
+                whileHover={{ y: -1.5 }}
+                whileTap={{ scale: 0.96 }}
+                onClick={() => onNavigate({ type: 'nav', pageId: 'herbal-remedies' })}
+                className="btn-sheen rounded-md bg-[#023F12] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#055719] transition-colors cursor-pointer"
+              >
+                Browse All Herbal Remedies
+              </motion.button>
+            </div>
+          </div>
+
+          {isContactPage && (
+            <div className="lg:col-span-7">
+              <FormspreeContactForm />
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -16,7 +16,11 @@ import { usePWAInstall } from '../hooks/usePWAInstall';
 
 type InstallPhase = 'idle' | 'downloading' | 'installing' | 'ready' | 'opening';
 
-export const PWAInstallButton: React.FC = () => {
+interface PWAInstallButtonProps {
+  className?: string;
+}
+
+export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ className = '' }) => {
   const { isInstallable, isInstalled, justInstalled, isIOS, isMobile, isInIframe, install } =
     usePWAInstall();
   const [phase, setPhase] = useState<InstallPhase>('idle');
@@ -338,7 +342,7 @@ export const PWAInstallButton: React.FC = () => {
         onClick={handlePillClick}
         title="Install Karar Matab App on PC or Mobile"
         aria-label="Install Karar Matab App"
-        className="relative overflow-hidden inline-flex items-center justify-center gap-1.5 rounded-full border border-emerald-400/30 bg-[#0D1E12] px-3 sm:px-3.5 py-1.5 text-xs font-bold text-white shadow-[0_6px_18px_rgba(2,63,18,0.28)] transition-colors shrink-0 cursor-pointer select-none min-w-[96px] sm:min-w-[132px]"
+        className={`relative overflow-hidden inline-flex items-center justify-center gap-1.5 rounded-full border border-emerald-400/30 bg-[#0D1E12] px-3 sm:px-3.5 py-1.5 text-xs font-bold text-white shadow-[0_6px_18px_rgba(2,63,18,0.28)] transition-colors shrink-0 cursor-pointer select-none min-w-[96px] sm:min-w-[132px] ${className}`}
       >
         {/* Animated gradient progress bar fill during Downloading / Installing */}
         {phase === 'downloading' && (
