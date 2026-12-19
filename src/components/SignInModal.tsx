@@ -3,7 +3,6 @@ import { motion, AnimatePresence } from 'motion/react';
 import {
   Check,
   ChevronRight,
-  Copy,
   ExternalLink,
   Loader2,
   Mail,
@@ -108,13 +107,9 @@ export const SignInModal: React.FC<SignInModalProps> = ({
   const [resetNewPass, setResetNewPass] = useState('');
   const [googleError, setGoogleError] = useState<string | null>(null);
   const [googlePopupBlockedUrl, setGooglePopupBlockedUrl] = useState<string | null>(null);
-  const [googleSetupInfo, setGoogleSetupInfo] = useState<{
-    supabaseCallbackUrl: string;
-    directCallbackUrl: string;
-    appOrigin: string;
-  } | null>(null);
-  const [copiedUrlKey, setCopiedUrlKey] = useState<string | null>(null);
+  const [emailFormSource, setEmailFormSource] = useState<'google' | 'email'>('email');
 
+  const emailInputRef = useRef<HTMLInputElement | null>(null);
   const popupRef = useRef<Window | null>(null);
   const pollTimerRef = useRef<number | null>(null);
 
@@ -139,8 +134,6 @@ export const SignInModal: React.FC<SignInModalProps> = ({
     popupRef.current = null;
     setGoogleError(null);
     setGooglePopupBlockedUrl(null);
-    setGoogleSetupInfo(null);
-    setCopiedUrlKey(null);
   }, [stopGooglePopupMonitor]);
 
   const finishGoogleSession = useCallback(
@@ -152,7 +145,6 @@ export const SignInModal: React.FC<SignInModalProps> = ({
       setActiveProvider(null);
       setGoogleError(null);
       setGooglePopupBlockedUrl(null);
-      setGoogleSetupInfo(null);
       setEmailFormOpen(false);
       setPickerOpen(false);
       onLoginSuccess(userSession);
@@ -161,6 +153,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
   );
 
   useEffect(() => {
+    setFormLoading(false);
     if (isOpen) {
       setSavedAccounts(readSavedAccounts());
       setPickerOpen(false);
@@ -175,6 +168,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
       setPickerOpen(false);
       setActiveProvider(null);
       setEmailFormOpen(false);
+      setEmailFormSource('email');
       setFormError(null);
       setFormNotice(null);
       setResetMode('none');
@@ -183,6 +177,22 @@ export const SignInModal: React.FC<SignInModalProps> = ({
       resetGoogleUiState();
     }
   }, [isOpen, resetGoogleUiState]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (pickerOpen) {
+          setPickerOpen(false);
+          setActiveProvider(null);
+        } else {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, pickerOpen, onClose]);
 
   useEffect(() => {
     const onMessage = async (event: MessageEvent) => {
@@ -251,21 +261,30 @@ export const SignInModal: React.FC<SignInModalProps> = ({
             throw new Error('Could not verify your Google account session.');
           }
 
+          const meta = supaSession.user.user_metadata || {};
+          const avatarUrl = String(meta.avatar_url || meta.picture || '');
           const exchangeResp = await fetch('/api/auth/supabase-exchange', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${supaSession.access_token}`,
             },
-            body: JSON.stringify({ refreshToken: supaSession.refresh_token || '' }),
+            body: JSON.stringify({
+              refreshToken: supaSession.refresh_token || '',
+              avatarUrl,
+              provider: 'google',
+            }),
           });
           const exchangeData = await exchangeResp.json().catch(() => null);
           if (exchangeResp.ok && exchangeData?.token) {
-            finishGoogleSession(exchangeData as UserSession);
+            finishGoogleSession({
+              ...(exchangeData as UserSession),
+              avatarUrl: String(exchangeData.avatarUrl || avatarUrl),
+              provider: 'google',
+            });
             return;
           }
 
-          const meta = supaSession.user.user_metadata || {};
           const email = String(supaSession.user.email).trim().toLowerCase();
           finishGoogleSession({
             id: 1,
@@ -273,6 +292,8 @@ export const SignInModal: React.FC<SignInModalProps> = ({
             email,
             phone: String(meta.phone || ''),
             role: 'customer',
+            avatarUrl,
+            provider: 'google',
             token: supaSession.access_token,
           });
         } catch (err) {
@@ -310,33 +331,54 @@ export const SignInModal: React.FC<SignInModalProps> = ({
     }, 450);
   };
 
+  const openInlineEmailForm = useCallback((source: 'google' | 'email') => {
+    setActiveProvider(null);
+    setEmailFormSource(source);
+    setEmailFormOpen(true);
+    setFormError(null);
+    setFormNotice(null);
+    setGoogleError(null);
+    setGooglePopupBlockedUrl(null);
+    window.setTimeout(() => {
+      emailInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      emailInputRef.current?.focus();
+    }, 220);
+  }, []);
+
+  const isValidDirectGoogleUrl = (rawUrl: string): boolean => {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.origin !== 'https://accounts.google.com') return false;
+      const clientId = parsed.searchParams.get('client_id') || '';
+      return Boolean(clientId && !clientId.includes('://') && clientId.endsWith('.apps.googleusercontent.com'));
+    } catch {
+      return false;
+    }
+  };
+
   const handleGoogleSignIn = async () => {
-    setEmailFormOpen(false);
     setPickerOpen(false);
     setFormError(null);
     setFormNotice(null);
     setGoogleError(null);
     setGooglePopupBlockedUrl(null);
-    setGoogleSetupInfo(null);
     setActiveProvider('google');
 
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 4000);
     try {
-      const resp = await fetch('/api/auth/google/url', { cache: 'no-store' });
+      const resp = await fetch('/api/auth/google/url', {
+        cache: 'no-store',
+        signal: controller.signal,
+      });
       const data = (await resp.json().catch(() => ({}))) as {
         mode?: 'direct' | 'supabase' | 'unconfigured';
         url?: string;
         callbackUrl?: string;
-        supabaseCallbackUrl?: string;
-        directCallbackUrl?: string;
-        appOrigin?: string;
         error?: string;
       };
 
-      if (!resp.ok) {
-        throw new Error(data.error || 'Could not initialize Google Sign-In.');
-      }
-
-      if (data.mode === 'direct' && data.url) {
+      if (resp.ok && data.mode === 'direct' && data.url && isValidDirectGoogleUrl(data.url)) {
         const popup = openCenteredPopup(data.url);
         if (!popup || popup.closed) {
           setActiveProvider(null);
@@ -347,7 +389,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
         return;
       }
 
-      if (data.mode === 'supabase' && data.callbackUrl) {
+      if (resp.ok && data.mode === 'supabase' && data.callbackUrl) {
         const supaUrl = await supabaseGetGoogleOAuthUrl(data.callbackUrl);
         const popup = openCenteredPopup(supaUrl);
         if (!popup || popup.closed) {
@@ -359,27 +401,12 @@ export const SignInModal: React.FC<SignInModalProps> = ({
         return;
       }
 
-      setActiveProvider(null);
-      setGoogleSetupInfo({
-        supabaseCallbackUrl:
-          data.supabaseCallbackUrl || 'https://ybmatmeuphniqvaksemz.supabase.co/auth/v1/callback',
-        directCallbackUrl:
-          data.directCallbackUrl || `${window.location.origin}/api/auth/google/direct-callback`,
-        appOrigin: data.appOrigin || window.location.origin,
-      });
-    } catch (err) {
-      setActiveProvider(null);
-      setGoogleError(err instanceof Error ? err.message : 'Unable to start Google Sign-In.');
-    }
-  };
-
-  const handleCopyText = async (key: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedUrlKey(key);
-      window.setTimeout(() => setCopiedUrlKey((prev) => (prev === key ? null : prev)), 2000);
+      // Show clean inline Google email sign-in form right below inside the modal
+      openInlineEmailForm('google');
     } catch {
-      // ignore clipboard restrictions
+      openInlineEmailForm('google');
+    } finally {
+      window.clearTimeout(timeoutId);
     }
   };
 
@@ -400,7 +427,6 @@ export const SignInModal: React.FC<SignInModalProps> = ({
     setFormNotice(null);
     setGoogleError(null);
     setGooglePopupBlockedUrl(null);
-    setGoogleSetupInfo(null);
     setActiveProvider(provider);
     setPickerOpen(true);
   };
@@ -701,7 +727,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
-          className={`fixed inset-0 z-50 flex items-center justify-center backdrop-blur-[4px] p-4 transition-colors duration-400 ${
+          className={`fixed inset-0 z-[80] flex items-center justify-center backdrop-blur-[4px] p-4 transition-colors duration-400 ${
             lightsOn ? 'bg-black/40' : 'bg-black/75'
           }`}
         >
@@ -775,7 +801,6 @@ export const SignInModal: React.FC<SignInModalProps> = ({
               {/* Row 1: Google / Morphs into Loader -> Green Signed In Pill */}
               <motion.button
                 type="button"
-                layout
                 whileTap={{ scale: 0.98 }}
                 onClick={() => handleProviderClick('google')}
                 className={`flex h-11 w-full items-center justify-center gap-2.5 rounded-xl text-xs sm:text-[13px] font-bold transition-all cursor-pointer ${
@@ -909,11 +934,11 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                 whileTap={{ scale: 0.98 }}
                 disabled={isSignedIn}
                 onClick={() => {
-                  setFormError(null);
-                  setGoogleError(null);
-                  setGooglePopupBlockedUrl(null);
-                  setGoogleSetupInfo(null);
-                  setEmailFormOpen((prev) => !prev);
+                  if (emailFormOpen && emailFormSource === 'email') {
+                    setEmailFormOpen(false);
+                  } else {
+                    openInlineEmailForm('email');
+                  }
                 }}
                 className={`flex h-11 w-full items-center justify-center gap-2 rounded-xl text-xs sm:text-[13px] font-bold transition-all ${
                   isSignedIn
@@ -928,9 +953,9 @@ export const SignInModal: React.FC<SignInModalProps> = ({
               </motion.button>
             </div>
 
-            {/* Google OAuth Status / Popup Fallback / One-Time Setup Guide */}
+            {/* Google OAuth Error / Popup Fallback */}
             <AnimatePresence>
-              {!isSignedIn && (googleError || googlePopupBlockedUrl || googleSetupInfo) && (
+              {!isSignedIn && (googleError || googlePopupBlockedUrl) && (
                 <motion.div
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
@@ -953,86 +978,33 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                       <p className="font-bold">
                         Browser blocked the automatic popup. Click below to open Sign in with Google:
                       </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const targetUrl = googlePopupBlockedUrl;
-                          const popup = openCenteredPopup(targetUrl);
-                          if (popup && !popup.closed) {
-                            setGooglePopupBlockedUrl(null);
-                            setActiveProvider('google');
-                            watchPopupWindow(popup);
-                          } else {
-                            setGoogleError('Please allow popups for this site in your browser settings and try again.');
-                          }
-                        }}
-                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#0AA725] hover:bg-[#088a1e] py-2 px-3 text-xs font-bold text-white transition-colors cursor-pointer"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        <span>Open Google Sign-In</span>
-                      </button>
-                    </div>
-                  )}
-
-                  {googleSetupInfo && (
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-extrabold text-xs">
-                          Google Sign-In Setup Required
-                        </span>
+                      <div className="grid grid-cols-1 gap-2">
                         <button
                           type="button"
-                          onClick={() => setGoogleSetupInfo(null)}
-                          className="text-[10px] font-bold opacity-60 hover:opacity-100 cursor-pointer"
+                          onClick={() => {
+                            const targetUrl = googlePopupBlockedUrl;
+                            const popup = openCenteredPopup(targetUrl);
+                            if (popup && !popup.closed) {
+                              setGooglePopupBlockedUrl(null);
+                              setActiveProvider('google');
+                              watchPopupWindow(popup);
+                            } else {
+                              setGoogleError('Please allow popups for this site in your browser settings and try again.');
+                            }
+                          }}
+                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#0AA725] hover:bg-[#088a1e] py-2 px-3 text-xs font-bold text-white transition-colors cursor-pointer"
                         >
-                          Dismiss
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          <span>Open Google Sign-In</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openInlineEmailForm('google')}
+                          className="w-full rounded-lg border border-gray-200 dark:border-emerald-800 py-1.5 text-[11px] font-bold hover:border-[#0AA725] transition-colors cursor-pointer"
+                        >
+                          Use Email Form Below Instead
                         </button>
                       </div>
-                      <p className="opacity-80">
-                        Enable Google Sign-In once using either option below so clicking Continue with Google opens Google&apos;s real sign-in page:
-                      </p>
-                      <div className="space-y-1.5 rounded-lg bg-black/5 dark:bg-black/30 p-2">
-                        <p className="font-bold">Option 1 — Supabase Google Provider:</p>
-                        <p className="opacity-75">
-                          Supabase Dashboard → Authentication → Providers → Google (add Client ID &amp; Secret). Authorized Redirect URI:
-                        </p>
-                        <div className="flex items-center justify-between gap-1.5 rounded bg-black/5 px-2 py-1 font-mono text-[10px]">
-                          <span className="truncate">{googleSetupInfo.supabaseCallbackUrl}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleCopyText('supa', googleSetupInfo.supabaseCallbackUrl)}
-                            className="shrink-0 inline-flex items-center gap-1 font-sans font-bold text-[#0AA725] cursor-pointer"
-                          >
-                            {copiedUrlKey === 'supa' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                          </button>
-                        </div>
-                      </div>
-                      <div className="space-y-1.5 rounded-lg bg-black/5 dark:bg-black/30 p-2">
-                        <p className="font-bold">Option 2 — Direct Google OAuth Secrets:</p>
-                        <p className="opacity-75">
-                          Add GOOGLE_CLIENT_ID &amp; GOOGLE_CLIENT_SECRET in Settings → Secrets. Redirect URI:
-                        </p>
-                        <div className="flex items-center justify-between gap-1.5 rounded bg-black/5 px-2 py-1 font-mono text-[10px]">
-                          <span className="truncate">{googleSetupInfo.directCallbackUrl}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleCopyText('direct', googleSetupInfo.directCallbackUrl)}
-                            className="shrink-0 inline-flex items-center gap-1 font-sans font-bold text-[#0AA725] cursor-pointer"
-                          >
-                            {copiedUrlKey === 'direct' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                          </button>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setGoogleSetupInfo(null);
-                          setEmailFormOpen(true);
-                        }}
-                        className="w-full rounded-lg bg-[#023F12] hover:bg-[#055a1c] py-2 text-xs font-bold text-white transition-colors cursor-pointer"
-                      >
-                        Sign in with Email Instead
-                      </button>
                     </div>
                   )}
                 </motion.div>
@@ -1048,9 +1020,27 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                   exit={{ opacity: 0, height: 0, marginTop: 0 }}
                   transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
                   onSubmit={handleEmailSubmit}
-                  className="overflow-hidden text-left space-y-2.5 border-t border-gray-200/80 dark:border-emerald-900 pt-3.5"
+                  className={`overflow-hidden text-left space-y-2.5 border-t pt-3.5 ${
+                    lightsOn ? 'border-gray-200/80' : 'border-white/15'
+                  }`}
                 >
-                  <div className="grid grid-cols-2 rounded-lg bg-gray-100 dark:bg-[#06140A] p-0.5 text-[11px] font-bold">
+                  {emailFormSource === 'google' && (
+                    <div
+                      className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[11px] font-bold ${
+                        lightsOn
+                          ? 'bg-[#EFF9EE] text-[#023F12]'
+                          : 'bg-emerald-950/70 text-[#86EFAC]'
+                      }`}
+                    >
+                      <span>Enter your Google / Gmail address to sign in</span>
+                    </div>
+                  )}
+
+                  <div
+                    className={`grid grid-cols-2 rounded-lg p-0.5 text-[11px] font-bold ${
+                      lightsOn ? 'bg-gray-100' : 'bg-white/10'
+                    }`}
+                  >
                     <button
                       type="button"
                       onClick={() => {
@@ -1059,8 +1049,12 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                       }}
                       className={`rounded-md py-1.5 transition-colors cursor-pointer ${
                         emailMode === 'login'
-                          ? 'bg-white dark:bg-[#023F12] text-[#023F12] dark:text-white shadow-xs'
-                          : 'text-gray-500'
+                          ? lightsOn
+                            ? 'bg-white text-[#023F12] shadow-xs'
+                            : 'bg-[#0AA725] text-white shadow-xs'
+                          : lightsOn
+                          ? 'text-gray-500'
+                          : 'text-white/60'
                       }`}
                     >
                       Sign In
@@ -1073,8 +1067,12 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                       }}
                       className={`rounded-md py-1.5 transition-colors cursor-pointer ${
                         emailMode === 'register'
-                          ? 'bg-white dark:bg-[#023F12] text-[#023F12] dark:text-white shadow-xs'
-                          : 'text-gray-500'
+                          ? lightsOn
+                            ? 'bg-white text-[#023F12] shadow-xs'
+                            : 'bg-[#0AA725] text-white shadow-xs'
+                          : lightsOn
+                          ? 'text-gray-500'
+                          : 'text-white/60'
                       }`}
                     >
                       Create Account
@@ -1089,25 +1087,38 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                         value={nameInput}
                         onChange={(e) => setNameInput(e.target.value)}
                         placeholder="Full Name"
-                        className="w-full rounded-lg border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#06140A] px-2.5 py-2 text-xs text-gray-900 dark:text-white focus:border-[#0AA725] focus:outline-none"
+                        className={`w-full rounded-lg border px-2.5 py-2 text-xs focus:border-[#0AA725] focus:outline-none ${
+                          lightsOn
+                            ? 'border-gray-300 bg-white text-gray-900 placeholder:text-gray-400'
+                            : 'border-white/20 bg-white/10 text-white placeholder:text-white/45'
+                        }`}
                       />
                       <input
                         type="tel"
                         value={phoneInput}
                         onChange={(e) => setPhoneInput(e.target.value)}
                         placeholder="Phone (optional)"
-                        className="w-full rounded-lg border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#06140A] px-2.5 py-2 text-xs text-gray-900 dark:text-white focus:border-[#0AA725] focus:outline-none"
+                        className={`w-full rounded-lg border px-2.5 py-2 text-xs focus:border-[#0AA725] focus:outline-none ${
+                          lightsOn
+                            ? 'border-gray-300 bg-white text-gray-900 placeholder:text-gray-400'
+                            : 'border-white/20 bg-white/10 text-white placeholder:text-white/45'
+                        }`}
                       />
                     </div>
                   )}
 
                   <input
+                    ref={emailInputRef}
                     type="email"
                     required
                     value={emailInput}
                     onChange={(e) => setEmailInput(e.target.value)}
-                    placeholder="Email address"
-                    className="w-full rounded-lg border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#06140A] px-3 py-2 text-xs text-gray-900 dark:text-white focus:border-[#0AA725] focus:outline-none"
+                    placeholder={emailFormSource === 'google' ? 'yourname@gmail.com' : 'Email address'}
+                    className={`w-full rounded-lg border px-3 py-2 text-xs focus:border-[#0AA725] focus:outline-none ${
+                      lightsOn
+                        ? 'border-gray-300 bg-white text-gray-900 placeholder:text-gray-400'
+                        : 'border-white/20 bg-white/10 text-white placeholder:text-white/45'
+                    }`}
                   />
                   <input
                     type="password"
@@ -1116,7 +1127,11 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                     value={passwordInput}
                     onChange={(e) => setPasswordInput(e.target.value)}
                     placeholder={emailMode === 'register' ? 'Password (min 8 chars)' : 'Enter password'}
-                    className="w-full rounded-lg border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#06140A] px-3 py-2 text-xs text-gray-900 dark:text-white focus:border-[#0AA725] focus:outline-none"
+                    className={`w-full rounded-lg border px-3 py-2 text-xs focus:border-[#0AA725] focus:outline-none ${
+                      lightsOn
+                        ? 'border-gray-300 bg-white text-gray-900 placeholder:text-gray-400'
+                        : 'border-white/20 bg-white/10 text-white placeholder:text-white/45'
+                    }`}
                   />
 
                   {emailMode === 'login' && resetMode === 'none' && (
@@ -1125,7 +1140,9 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                         type="button"
                         onClick={handleForgotPassword}
                         disabled={formLoading}
-                        className="text-[11px] font-semibold text-[#023F12] dark:text-[#86EFAC] hover:underline cursor-pointer disabled:opacity-50"
+                        className={`text-[11px] font-semibold hover:underline cursor-pointer disabled:opacity-50 ${
+                          lightsOn ? 'text-[#023F12]' : 'text-[#86EFAC]'
+                        }`}
                       >
                         Forgot password?
                       </button>
@@ -1359,7 +1376,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                         onClick={() => {
                           setPickerOpen(false);
                           setActiveProvider(null);
-                          setEmailFormOpen(true);
+                          openInlineEmailForm('email');
                         }}
                         className="flex w-full items-center justify-between gap-3 rounded-xl border border-gray-200/80 dark:border-emerald-900 bg-white dark:bg-[#081A0D] px-3 py-2.5 text-left hover:border-[#0AA725] hover:bg-gray-50 dark:hover:bg-emerald-950/60 transition-colors cursor-pointer"
                       >

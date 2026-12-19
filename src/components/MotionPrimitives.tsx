@@ -1,6 +1,5 @@
 import React, { useId } from 'react';
 import { motion, AnimatePresence, useScroll, useSpring, HTMLMotionProps } from 'motion/react';
-import { LiquidGlassSlideButton } from './LiquidGlassSlideButton';
 
 export const EASE_OUT_EXPO: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
@@ -23,10 +22,8 @@ export const ScrollProgressBar: React.FC = () => {
 
 export const PageLoaderOverlay: React.FC<{
   visible: boolean;
-  phase?: 'slide' | 'animating';
-  onSlideComplete?: () => void;
   onSkip?: () => void;
-}> = ({ visible, phase = 'animating', onSlideComplete, onSkip }) => {
+}> = ({ visible, onSkip }) => {
   const uid = useId().replace(/:/g, '');
   const flareGradId = `intro-flare-${uid}`;
   const ringGlowId = `intro-ring-glow-${uid}`;
@@ -42,16 +39,14 @@ export const PageLoaderOverlay: React.FC<{
           initial={{ opacity: 1 }}
           exit={{ opacity: 0, scale: 1.04 }}
           transition={{ duration: 0.48, ease: EASE_OUT_EXPO }}
-          onClick={phase === 'animating' ? onSkip : undefined}
-          className={`fixed inset-0 z-[100] flex items-center justify-center overflow-hidden select-none px-4 py-6 ${
-            phase === 'animating' ? 'cursor-pointer' : ''
-          }`}
+          onClick={onSkip}
+          className="fixed inset-0 z-[100] flex items-center justify-center overflow-hidden select-none cursor-pointer px-4 py-6"
           style={{
             perspective: '1100px',
             background:
               'radial-gradient(circle at 50% 50%, #3a4449 0%, #1d2629 48%, #0a1012 82%, #040708 100%)',
           }}
-          aria-label="Karar Matab website intro experience"
+          aria-label="Karar Matab website intro animation"
         >
           {/* Subtle atmospheric grid & depth vignette */}
           <div
@@ -64,69 +59,22 @@ export const PageLoaderOverlay: React.FC<{
             }}
           />
 
-          <AnimatePresence mode="wait">
-            {phase === 'slide' ? (
-              <motion.div
-                key="intro-slide-gate"
-                initial={{ opacity: 0, y: 14, scale: 0.96 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.92, y: -8 }}
-                transition={{ duration: 0.36, ease: EASE_OUT_EXPO }}
-                className="relative z-20 flex w-full max-w-[440px] flex-col items-center justify-center text-center px-3 py-4"
-              >
-                <div className="flex h-14 w-14 sm:h-16 sm:w-16 items-center justify-center rounded-2xl border border-white/25 bg-gradient-to-b from-[#06631E] via-[#024414] to-[#01290B] shadow-[0_16px_36px_rgba(0,0,0,0.55),0_0_26px_rgba(74,222,128,0.3)]">
-                  <img
-                    src="/assets/extracted/footer_leaf.png"
-                    alt="Karar Matab Logo"
-                    referrerPolicy="no-referrer"
-                    className="h-9 w-9 sm:h-10 sm:w-10 object-contain drop-shadow-[0_2px_8px_rgba(0,0,0,0.45)]"
-                  />
-                </div>
-
-                <h1 className="mt-4 text-[clamp(24px,6vw,38px)] font-extrabold tracking-tight text-white leading-[1.1]">
-                  Karar <span className="text-[#FACC15]">Matab</span>
-                </h1>
-                <p className="mt-1.5 text-xs sm:text-sm font-medium tracking-wide text-white/75">
-                  Pure Unani Herbal Care
-                </p>
-
-                <div className="mt-6 sm:mt-7 flex w-full justify-center">
-                  <LiquidGlassSlideButton
-                    label="Slide to explore"
-                    openingLabel="Opening"
-                    autoReset={false}
-                    onComplete={() => onSlideComplete?.()}
-                  />
-                </div>
-
-                {onSkip && (
-                  <button
-                    type="button"
-                    onClick={onSkip}
-                    className="mt-5 inline-flex min-h-[40px] items-center justify-center rounded-full px-4 py-2 text-xs font-semibold text-white/60 hover:text-white transition-colors cursor-pointer"
-                  >
-                    Skip intro →
-                  </button>
-                )}
-              </motion.div>
-            ) : (
-              /* 3D Mechanical Concentric Disc Assembly */
-              <motion.div
-                key="intro-orbital-disc"
-                initial={{
-                  opacity: 0,
-                  scale: 0.56,
-                  rotateY: -44,
-                  rotateX: 24,
-                  rotateZ: -26,
-                }}
-                animate={{
-                  opacity: 1,
-                  scale: [0.56, 1.06, 1],
-                  rotateY: [-44, 8, 0],
-                  rotateX: [24, -4, 0],
-                  rotateZ: [-26, 4, 0],
-                }}
+          {/* 3D Mechanical Concentric Disc Assembly */}
+          <motion.div
+            initial={{
+              opacity: 0,
+              scale: 0.56,
+              rotateY: -44,
+              rotateX: 24,
+              rotateZ: -26,
+            }}
+            animate={{
+              opacity: 1,
+              scale: [0.56, 1.06, 1],
+              rotateY: [-44, 8, 0],
+              rotateX: [24, -4, 0],
+              rotateZ: [-26, 4, 0],
+            }}
             transition={{
               duration: 1.4,
               times: [0, 0.72, 1],
@@ -367,20 +315,16 @@ export const PageLoaderOverlay: React.FC<{
               </div>
             </motion.div>
           </motion.div>
-            )}
-          </AnimatePresence>
 
-          {/* Subtle skip hint at bottom during orbital animation */}
-          {phase === 'animating' && (
-            <motion.span
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 0.7 }}
-              transition={{ delay: 0.6, duration: 0.3 }}
-              className="pointer-events-none absolute bottom-3 sm:bottom-6 inset-x-4 text-center text-[10px] sm:text-[11px] font-semibold tracking-wider uppercase text-white/70"
-            >
-              Karar Matab • Tap anywhere to skip
-            </motion.span>
-          )}
+          {/* Subtle skip hint at bottom */}
+          <motion.span
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 0.7 }}
+            transition={{ delay: 0.6, duration: 0.3 }}
+            className="pointer-events-none absolute bottom-3 sm:bottom-6 inset-x-4 text-center text-[10px] sm:text-[11px] font-semibold tracking-wider uppercase text-white/70"
+          >
+            Karar Matab • Pure Unani Herbal Care
+          </motion.span>
         </motion.div>
       )}
     </AnimatePresence>

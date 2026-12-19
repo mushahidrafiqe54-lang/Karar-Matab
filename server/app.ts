@@ -1532,6 +1532,8 @@ interface GoogleOAuthHandoffRecord {
     email: string;
     phone: string;
     role: 'customer' | 'admin';
+    avatarUrl?: string;
+    provider?: 'google' | 'email';
     token: string;
   };
   createdAt: number;
@@ -1648,10 +1650,21 @@ function safeTimingEqualSha256(raw: string, expectedHex: string): boolean {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+function isValidGoogleOAuthClientId(value: string): boolean {
+  if (!value || value.includes('://') || /\s/.test(value)) return false;
+  return value.endsWith('.apps.googleusercontent.com');
+}
+
 function getGoogleOAuthClientConfig() {
   const clientId = cleanEnvValue(process.env.GOOGLE_CLIENT_ID);
   const clientSecret = cleanEnvValue(process.env.GOOGLE_CLIENT_SECRET);
-  return { clientId, clientSecret, configured: Boolean(clientId && clientSecret) };
+  const validClientId = isValidGoogleOAuthClientId(clientId);
+  const validSecret = Boolean(clientSecret && !clientSecret.includes('://'));
+  return {
+    clientId: validClientId ? clientId : '',
+    clientSecret: validSecret ? clientSecret : '',
+    configured: Boolean(validClientId && validSecret),
+  };
 }
 
 async function isSupabaseGoogleProviderEnabled(): Promise<boolean> {
@@ -2054,6 +2067,8 @@ router.get(['/auth/google/direct-callback', '/auth/google/direct-callback/'], as
         email: account.email,
         phone: account.phone,
         role: account.role,
+        avatarUrl: profile.picture || '',
+        provider: 'google',
         token: sessionToken,
       },
       createdAt: Date.now(),
@@ -2168,12 +2183,23 @@ router.post('/auth/supabase-exchange', requireAuth, (req: AuthenticatedRequest, 
     true
   );
 
+  const avatarUrl =
+    typeof req.body?.avatarUrl === 'string' && req.body.avatarUrl.trim()
+      ? req.body.avatarUrl.trim()
+      : '';
+  const provider =
+    typeof req.body?.provider === 'string' && req.body.provider.trim()
+      ? req.body.provider.trim()
+      : undefined;
+
   return res.json({
     id: userId,
     name: cleanName,
     email: cleanEmail,
     phone: user.phone || '',
     role,
+    ...(avatarUrl ? { avatarUrl } : {}),
+    ...(provider ? { provider } : {}),
     token: sessionToken,
   });
 });

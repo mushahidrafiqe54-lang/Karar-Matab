@@ -55,8 +55,17 @@ export const PullChainLamp: React.FC<PullChainLampProps> = ({
           {/* Vintage Emerald Pendant Shade */}
           <svg
             viewBox="0 0 120 74"
-            className={`${compact ? 'h-[60px] w-[104px]' : 'h-[70px] w-[118px]'} overflow-visible drop-shadow-[0_10px_18px_rgba(0,0,0,0.22)]`}
-            aria-hidden="true"
+            onClick={triggerToggle}
+            role="button"
+            tabIndex={0}
+            aria-label={lightsOn ? 'Turn lamp lights off' : 'Turn lamp lights on'}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                triggerToggle();
+              }
+            }}
+            className={`${compact ? 'h-[60px] w-[104px]' : 'h-[70px] w-[118px]'} overflow-visible drop-shadow-[0_10px_18px_rgba(0,0,0,0.22)] cursor-pointer focus:outline-none`}
           >
             <defs>
               <linearGradient id="lamp-shade-grad" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -138,7 +147,10 @@ export const PullChainLamp: React.FC<PullChainLampProps> = ({
                 triggerToggle();
               }
             }}
-            onClick={triggerToggle}
+            onClick={(e) => {
+              e.stopPropagation();
+              triggerToggle();
+            }}
             animate={
               tugging
                 ? { y: [0, 14, -2, 0] }

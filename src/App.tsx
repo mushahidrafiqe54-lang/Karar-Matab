@@ -86,7 +86,6 @@ import { FlashSaleTimer } from './components/FlashSaleTimer';
 import { AddToBagMorphButton, GlobalFlyToBagOverlay } from './components/AddToBagFly';
 import { WebsiteQrShare } from './components/WebsiteQrShare';
 import { FooterSkywriting } from './components/FooterSkywriting';
-import { SignInModal } from './components/SignInModal';
 import { SignInLogoSplash } from './components/SignInLogoSplash';
 import { SignInRewardModal } from './components/ClaimRewardButton';
 import { PWAInstallButton, OfflineIndicator } from './components/PWAInstallButton';
@@ -108,6 +107,7 @@ import { AdminWelcomeModal } from './components/AdminWelcomeModal';
 import { AnimatedReviewsAccordion } from './components/AnimatedReviewsAccordion';
 import { VideoShowcaseSection } from './components/VideoShowcaseSection';
 import { RemediesMarqueeSlider } from './components/RemediesMarqueeSlider';
+import { applySavedMemberProfile } from './lib/memberProfile';
 
 const DEFAULT_PRODUCTS: StoreProduct[] = ALL_PRODUCTS.map((p, idx) => ({
   id: p.id,
@@ -336,12 +336,16 @@ export default function App() {
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [newsletterSaved, setNewsletterSaved] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-  const [introPhase, setIntroPhase] = useState<'slide' | 'animating' | 'done'>('slide');
-  const pageLoading = introPhase !== 'done';
-  const [signInOpen, setSignInOpen] = useState(false);
+  const [authConnectedBanner, setAuthConnectedBanner] = useState<{
+    title: string;
+    subtitle: string;
+    avatarUrl?: string;
+    name: string;
+  } | null>(null);
+  const authBannerTimerRef = useRef<number | null>(null);
+  const [pageLoading, setPageLoading] = useState(true);
   const [signInSplashOpen, setSignInSplashOpen] = useState(false);
   const signInSplashTimerRef = useRef<number | null>(null);
-  const signInPendingModalRef = useRef(false);
   const [signOutModalOpen, setSignOutModalOpen] = useState(false);
   const [signOutUserName, setSignOutUserName] = useState('User');
   const [adminWelcomeOpen, setAdminWelcomeOpen] = useState(false);
@@ -448,13 +452,19 @@ export default function App() {
         const meta = u.user_metadata || {};
         const email = String(u.email || '').trim().toLowerCase();
         const accessToken = supaSession.access_token;
+        const supaAvatar = String(meta.avatar_url || meta.picture || '');
+        const supaProvider = u.app_metadata?.provider === 'google' ? 'google' : 'email';
         fetch('/api/auth/supabase-exchange', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${accessToken}`,
           },
-          body: JSON.stringify({ refreshToken: supaSession.refresh_token || '' }),
+          body: JSON.stringify({
+            refreshToken: supaSession.refresh_token || '',
+            avatarUrl: supaAvatar,
+            provider: supaProvider,
+          }),
         })
           .then((r) => (r.ok ? r.json() : null))
           .then((exchanged) => {
@@ -463,38 +473,46 @@ export default function App() {
                 if (prev?.role === 'admin' && prev.email === email && prev.token?.startsWith('km.')) {
                   return prev;
                 }
-                return {
+                return applySavedMemberProfile({
                   id: Number(exchanged.id ?? prev?.id ?? 1),
-                  name: String(exchanged.name || meta.name || email.split('@')[0] || 'Customer'),
+                  name: String(exchanged.name || meta.full_name || meta.name || email.split('@')[0] || 'Customer'),
                   email,
                   phone: String(exchanged.phone || meta.phone || ''),
                   role: exchanged.role === 'admin' ? 'admin' : 'customer',
+                  avatarUrl: String(exchanged.avatarUrl || supaAvatar),
+                  provider: exchanged.provider === 'google' || supaProvider === 'google' ? 'google' : 'email',
                   token: String(exchanged.token),
-                };
+                });
               });
               return;
             }
-            setSession((prev) => ({
-              id: prev?.id ?? 1,
-              name: String(meta.name || email.split('@')[0] || 'Customer'),
-              email,
-              phone: String(meta.phone || ''),
-              role: prev?.role === 'admin' ? 'admin' : 'customer',
-              token: prev?.token?.startsWith('km.') && prev.email === email ? prev.token : accessToken,
-            }));
+            setSession((prev) =>
+              applySavedMemberProfile({
+                id: prev?.id ?? 1,
+                name: String(meta.full_name || meta.name || email.split('@')[0] || 'Customer'),
+                email,
+                phone: String(meta.phone || ''),
+                role: prev?.role === 'admin' ? 'admin' : 'customer',
+                avatarUrl: supaAvatar,
+                provider: supaProvider,
+                token: prev?.token?.startsWith('km.') && prev.email === email ? prev.token : accessToken,
+              })
+            );
           })
           .catch(() => {
             setSession((prev) =>
               prev?.token?.startsWith('km.') && prev.email === email
                 ? prev
-                : {
+                : applySavedMemberProfile({
                     id: prev?.id ?? 1,
-                    name: String(meta.name || email.split('@')[0] || 'Customer'),
+                    name: String(meta.full_name || meta.name || email.split('@')[0] || 'Customer'),
                     email,
                     phone: String(meta.phone || ''),
                     role: 'customer',
+                    avatarUrl: supaAvatar,
+                    provider: supaProvider,
                     token: accessToken,
-                  }
+                  })
             );
           });
       }
@@ -614,10 +632,9 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (introPhase !== 'animating') return;
-    const timer = window.setTimeout(() => setIntroPhase('done'), 5000);
+    const timer = window.setTimeout(() => setPageLoading(false), 5000);
     return () => window.clearTimeout(timer);
-  }, [introPhase]);
+  }, []);
 
   useEffect(() => {
     if (!searchOpen) return;
@@ -1114,45 +1131,54 @@ export default function App() {
 
   const dismissSignInSplash = () => {
     clearSignInSplashTimer();
-    const shouldOpenModal = signInPendingModalRef.current;
-    signInPendingModalRef.current = false;
     setSignInSplashOpen(false);
-    if (shouldOpenModal) {
-      setSignInOpen(true);
+  };
+
+  const showAuthConnectedToast = (user: UserSession) => {
+    if (authBannerTimerRef.current !== null) {
+      window.clearTimeout(authBannerTimerRef.current);
+      authBannerTimerRef.current = null;
     }
+    const isGoogle = user.provider === 'google';
+    setAuthConnectedBanner({
+      title: isGoogle ? 'GOOGLE ACCOUNT CONNECTED' : 'ACCOUNT CONNECTED',
+      subtitle: isGoogle ? `Signed in with Google as ${user.name}` : `Signed in as ${user.name}`,
+      avatarUrl: user.avatarUrl,
+      name: user.name,
+    });
+    authBannerTimerRef.current = window.setTimeout(() => {
+      authBannerTimerRef.current = null;
+      setAuthConnectedBanner(null);
+    }, 4500);
   };
 
   const openSignInWithSplash = () => {
+    clearSignInSplashTimer();
+    setSignInSplashOpen(false);
     if (session?.token) {
-      setSignInOpen(true);
+      navigate({ type: session.role === 'admin' ? 'admin' : 'account' });
       return;
     }
-    clearSignInSplashTimer();
-    signInPendingModalRef.current = true;
-    setSignInSplashOpen(true);
-    signInSplashTimerRef.current = window.setTimeout(() => {
-      signInSplashTimerRef.current = null;
-      signInPendingModalRef.current = false;
-      setSignInSplashOpen(false);
-      setSignInOpen(true);
-    }, 3000);
+    navigate({ type: 'account' });
   };
 
   const handleSignInAuthenticatedWithSplash = (user: UserSession, welcomeLabel?: string) => {
     clearSignInSplashTimer();
-    signInPendingModalRef.current = false;
-    setSession(user);
-    setSignInOpen(false);
+    const enrichedUser = applySavedMemberProfile(user);
+    setSession(enrichedUser);
     setSignInSplashOpen(true);
     signInSplashTimerRef.current = window.setTimeout(() => {
       signInSplashTimerRef.current = null;
       setSignInSplashOpen(false);
       triggerVoiceGreeting();
-      showToast(welcomeLabel || `Signed in as ${user.name}`);
-      if (user.role !== 'admin') {
-        window.setTimeout(() => setRewardModalOpen(true), 220);
+      showAuthConnectedToast(enrichedUser);
+      if (welcomeLabel) {
+        showToast(welcomeLabel);
       }
-    }, 3000);
+      if (enrichedUser.role !== 'admin') {
+        navigate({ type: 'account' });
+      }
+    }, 1800);
   };
 
   const handleLogout = async () => {
@@ -1272,12 +1298,7 @@ export default function App() {
       }`}
     >
       <ScrollProgressBar />
-      <PageLoaderOverlay
-        visible={introPhase !== 'done'}
-        phase={introPhase === 'slide' ? 'slide' : 'animating'}
-        onSlideComplete={() => setIntroPhase('animating')}
-        onSkip={() => setIntroPhase('done')}
-      />
+      <PageLoaderOverlay visible={pageLoading} onSkip={() => setPageLoading(false)} />
 
       {/* Fallback Circular Theme Wipe Overlay (browsers without View Transitions API) */}
       <AnimatePresence>
@@ -1773,22 +1794,33 @@ export default function App() {
               whileHover={{ scale: 1.04, y: -1 }}
               whileTap={{ scale: 0.96 }}
               onClick={openSignInWithSplash}
-              aria-label={session ? 'Open signed in account' : 'Sign in'}
-              className={`hidden min-[380px]:inline-flex items-center justify-center gap-1.5 rounded-full px-2 sm:px-3 py-1.5 text-xs font-bold transition-colors shrink-0 cursor-pointer ${
+              aria-label={session ? 'Open member profile' : 'Login'}
+              className={`hidden min-[380px]:inline-flex items-center justify-center gap-1.5 rounded-full px-2 sm:px-3 py-1 text-xs font-bold transition-colors shrink-0 cursor-pointer ${
                 session
-                  ? 'border border-[#0AA725]/40 bg-[#EFF9EE] text-[#023F12] dark:border-emerald-700 dark:bg-emerald-950 dark:text-[#86EFAC]'
-                  : 'border border-gray-200 dark:border-emerald-800 bg-white dark:bg-[#0D2112] text-[#142314] dark:text-white hover:border-[#0AA725] shadow-xs'
+                  ? 'border border-[#0AA725]/45 bg-[#EFF9EE] text-[#023F12] dark:border-emerald-700 dark:bg-emerald-950 dark:text-[#86EFAC]'
+                  : 'border border-gray-200 dark:border-emerald-800 bg-white dark:bg-[#0D2112] text-[#142314] dark:text-white hover:border-[#0AA725] shadow-xs py-1.5'
               }`}
             >
               {session ? (
                 <>
-                  <Check className="h-3.5 w-3.5 text-[#0AA725] stroke-[3] shrink-0" />
-                  <span className="hidden sm:inline max-w-[78px] truncate">{session.name.split(' ')[0]}</span>
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full overflow-hidden bg-[#024414] text-[10px] font-extrabold text-[#FACC15]">
+                    {session.avatarUrl ? (
+                      <img
+                        src={session.avatarUrl}
+                        alt={session.name}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      session.name.charAt(0).toUpperCase()
+                    )}
+                  </span>
+                  <span className="hidden sm:inline max-w-[82px] truncate">{session.name.split(' ')[0]}</span>
                 </>
               ) : (
                 <>
                   <User className="h-3.5 w-3.5 text-[#0AA725] shrink-0" />
-                  <span className="hidden sm:inline">Sign in</span>
+                  <span className="hidden sm:inline">Login</span>
                 </>
               )}
             </motion.button>
@@ -1928,15 +1960,28 @@ export default function App() {
                     className="flex w-full items-center justify-between gap-2 rounded-xl border border-[#CBE7C8] dark:border-emerald-800 bg-[#F7FBF6] dark:bg-emerald-950/60 px-3 py-2.5 text-left transition-colors hover:border-[#0AA725] cursor-pointer"
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
-                      <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#023F12] text-white shrink-0">
-                        {session ? <Check className="h-4 w-4 text-[#86EFAC]" /> : <User className="h-4 w-4" />}
+                      <span className="flex h-9 w-9 items-center justify-center rounded-full overflow-hidden bg-[#023F12] text-[#FACC15] text-xs font-extrabold shrink-0">
+                        {session ? (
+                          session.avatarUrl ? (
+                            <img
+                              src={session.avatarUrl}
+                              alt={session.name}
+                              referrerPolicy="no-referrer"
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            session.name.charAt(0).toUpperCase()
+                          )
+                        ) : (
+                          <User className="h-4 w-4 text-white" />
+                        )}
                       </span>
                       <span className="min-w-0">
                         <span className="block truncate text-xs font-extrabold text-[#023F12] dark:text-[#86EFAC]">
-                          {session ? session.name : 'Sign in / Create Account'}
+                          {session ? session.name : 'Login / Create Account'}
                         </span>
                         <span className="block truncate text-[11px] text-gray-500 dark:text-emerald-200/70">
-                          {session ? 'View account & orders' : 'Orders, saved herbs & rewards'}
+                          {session ? 'Open Member Profile & Orders' : 'Orders, saved herbs & rewards'}
                         </span>
                       </span>
                     </span>
@@ -2460,12 +2505,24 @@ export default function App() {
             recentlyViewedIds={recentlyViewedIds}
             savedProducts={savedProducts.filter((p): p is StoreProduct => 'sku' in p)}
             settings={settings}
+            cartCount={cartCount}
             onLoginSuccess={(u) => handleSignInAuthenticatedWithSplash(u, `Welcome back, ${u.name}!`)}
+            onUpdateProfile={(updated) => setSession(updated)}
             onLogout={handleLogout}
             onBackHome={() => navigate({ type: 'home' })}
             onQuickView={(prod) => openQuickView(prod)}
             onAddToCart={(prod, openCart) => addToCart(prod, openCart)}
+            onOpenCart={() => {
+              setCartInitialView('bag');
+              setCartOpen(true);
+            }}
             onOpenTrackModal={(tid?: string) => openTrackModal(tid)}
+            onNavigateShop={() => navigate({ type: 'shop', query: '' })}
+            onNavigateConsult={() => navigate({ type: 'nav', pageId: 'hakeem-consult' })}
+            onNavigateBaskets={() => {
+              navigate({ type: 'home' });
+              window.setTimeout(() => setActiveBasket(CUSTOM_BASKETS[0]), 220);
+            }}
             onAddressesUpdated={(addrs) => setSavedAddresses(addrs)}
           />
         </motion.div>
@@ -4177,6 +4234,48 @@ export default function App() {
         </div>
       </footer>
 
+      {/* Top-Right Account Connected Banner (Matching Google Auth Flow) */}
+      <AnimatePresence>
+        {authConnectedBanner && (
+          <motion.div
+            initial={{ opacity: 0, y: -16, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -12, scale: 0.96 }}
+            transition={{ duration: 0.25, ease: EASE_OUT_EXPO }}
+            className="fixed top-4 right-4 z-[90] flex max-w-[calc(100vw-2rem)] sm:max-w-sm items-center gap-3 rounded-2xl border border-emerald-700/70 bg-[#071D0E] px-4 py-3 text-white shadow-[0_18px_40px_rgba(0,0,0,0.38)]"
+          >
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full overflow-hidden ring-2 ring-[#FACC15]/85 bg-[#024414] text-xs font-extrabold text-[#FACC15]">
+              {authConnectedBanner.avatarUrl ? (
+                <img
+                  src={authConnectedBanner.avatarUrl}
+                  alt={authConnectedBanner.name}
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                authConnectedBanner.name.charAt(0).toUpperCase()
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#FACC15]">
+                {authConnectedBanner.title}
+              </p>
+              <p className="text-xs font-semibold text-white/90 truncate">
+                {authConnectedBanner.subtitle}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAuthConnectedBanner(null)}
+              aria-label="Dismiss notification"
+              className="rounded-lg p-1 text-white/60 hover:bg-white/10 hover:text-white cursor-pointer shrink-0"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Toast Notification */}
       <AnimatePresence>
         {toast && (
@@ -4259,28 +4358,6 @@ export default function App() {
         open={signInSplashOpen}
         variant="fullscreen"
         onDismiss={dismissSignInSplash}
-      />
-      <SignInModal
-        isOpen={signInOpen}
-        session={session}
-        onClose={() => setSignInOpen(false)}
-        onLoginSuccess={(user) => handleSignInAuthenticatedWithSplash(user)}
-        onLogout={() => {
-          const name = session?.name || 'User';
-          if (session?.token) {
-            fetch('/api/auth/logout', {
-              method: 'POST',
-              headers: { Authorization: `Bearer ${session.token}` },
-            }).catch(() => {});
-          }
-          supabaseSignOut().catch(() => {});
-          setSession(null);
-          setOrders([]);
-          setRewardModalOpen(false);
-          setSignOutUserName(name);
-          setSignOutModalOpen(true);
-        }}
-        onOpenDashboard={() => navigate({ type: session?.role === 'admin' ? 'admin' : 'account' })}
       />
       <SignInRewardModal
         isOpen={rewardModalOpen && Boolean(session?.token) && session?.role !== 'admin'}

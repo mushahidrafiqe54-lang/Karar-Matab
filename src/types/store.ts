@@ -95,6 +95,11 @@ export interface UserSession {
   phone: string;
   role: 'customer' | 'admin';
   token: string;
+  avatarUrl?: string;
+  city?: string;
+  memberSince?: string;
+  wellnessInterests?: string[];
+  provider?: 'google' | 'email' | 'apple' | 'phone';
 }
 
 export interface StoreVideo {
