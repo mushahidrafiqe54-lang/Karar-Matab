@@ -144,25 +144,60 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   };
 
   const handlePlaceOrder = async (methodOverride?: PaymentMethodId) => {
+    if (submittingOrder) return;
     const activeMethod = methodOverride || paymentMethod;
+    const cleanName = fullName.trim();
+    const cleanPhone = (phone.trim() || paymentPhone.trim());
+    const phoneDigits = cleanPhone.replace(/\D/g, '');
+    const cleanEmail = email.trim();
+    const cleanAddr1 = address1.trim();
+
+    if (cleanName.length < 2) {
+      setPaymentModalOpen(false);
+      setPaymentError('Please enter your full name (at least 2 characters).');
+      return;
+    }
+    if (phoneDigits.length < 7 || phoneDigits.length > 15) {
+      setPaymentModalOpen(false);
+      setPaymentError('Please enter a valid phone number (7 to 15 digits).');
+      return;
+    }
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setPaymentModalOpen(false);
+      setPaymentError('Please enter a valid email address.');
+      return;
+    }
+    if (cleanAddr1.length < 4) {
+      setPaymentModalOpen(false);
+      setPaymentError('Please enter your complete street delivery address.');
+      return;
+    }
+
     setPaymentError(null);
     setSubmittingOrder(true);
-    const shippingFull = `${address1.trim()}${address2 ? `, ${address2.trim()}` : ''}, ${city.trim() || 'Lahore'}, ${province}`;
+    const shippingFull = `${cleanAddr1}${address2 ? `, ${address2.trim()}` : ''}, ${city.trim() || 'Lahore'}, ${province}`;
     const billingFull = sameBilling
       ? shippingFull
-      : `${billingName.trim() || fullName.trim()}, ${billingAddress1.trim()}, ${billingCity.trim() || city.trim()}`;
+      : `${billingName.trim() || cleanName}, ${billingAddress1.trim()}, ${billingCity.trim() || city.trim()}`;
 
     let createdOrder: OrderRecord | null = null;
     try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const idempotencyKey =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? `km_${crypto.randomUUID().replace(/-/g, '')}`
+          : `km_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': idempotencyKey,
+      };
       if (session?.token) headers.Authorization = `Bearer ${session.token}`;
       const resp = await fetch('/api/orders', {
         method: 'POST',
         headers,
         body: JSON.stringify({
-          customerName: fullName.trim() || 'Valued Customer',
-          email: email.trim(),
-          phone: phone.trim() || paymentPhone.trim(),
+          customerName: cleanName,
+          email: cleanEmail,
+          phone: cleanPhone,
           shippingAddress: shippingFull,
           billingAddress: billingFull,
           shippingMethod,
@@ -1297,13 +1332,6 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                     setPromoError(null);
                     const code = promoCodeInput.trim().toUpperCase();
                     if (!code) return;
-                    const localRule = activeCoupons.find(
-                      (c) => c.code.toUpperCase() === code && c.active
-                    );
-                    if (localRule) {
-                      onApplyPromo(code);
-                      return;
-                    }
                     try {
                       const resp = await fetch('/api/coupons/validate', {
                         method: 'POST',
@@ -1313,10 +1341,18 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                       if (resp.ok) {
                         onApplyPromo(code);
                       } else {
-                        setPromoError('Invalid coupon code');
+                        const errData = await resp.json().catch(() => ({}));
+                        setPromoError(errData.error || 'Invalid or expired coupon code');
                       }
                     } catch {
-                      setPromoError('Could not validate coupon');
+                      const localRule = activeCoupons.find(
+                        (c) => c.code.toUpperCase() === code && c.active
+                      );
+                      if (localRule) {
+                        onApplyPromo(code);
+                      } else {
+                        setPromoError('Could not validate coupon');
+                      }
                     }
                   }}
                   className="mt-3 space-y-1.5"

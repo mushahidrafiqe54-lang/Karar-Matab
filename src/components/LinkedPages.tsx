@@ -9,6 +9,7 @@ import {
   BookOpen,
   Stethoscope,
   Sparkles,
+  Bookmark,
 } from 'lucide-react';
 import { EASE_OUT_EXPO } from './MotionPrimitives';
 import {
@@ -46,12 +47,14 @@ interface LinkedPageViewProps {
   >;
   products?: StoreProduct[];
   settings?: StoreSettings;
+  savedIds?: string[];
   onNavigate: (route: PageRoute) => void;
   onAddToCart: (
     item: { id: string; title: string; price: number; image: string; bundleItemIds?: string[] },
     openCart?: boolean
   ) => void;
   onQuickView: (product: ProductItem | StoreProduct) => void;
+  onToggleSave?: (product: ProductItem | StoreProduct) => void;
 }
 
 const CATEGORY_META: Record<
@@ -130,96 +133,157 @@ const BLOG_ARTICLES = [
 const ProductGridCard: React.FC<{
   product: ProductItem | StoreProduct;
   currency?: StoreSettings['currency'];
+  isSaved?: boolean;
+  onToggleSave?: (product: ProductItem | StoreProduct) => void;
   onAddToCart: (item: { id: string; title: string; price: number; image: string }, openCart?: boolean) => void;
   onQuickView: (product: ProductItem | StoreProduct) => void;
-}> = ({ product, currency = 'PKR', onAddToCart, onQuickView }) => (
-  <motion.div
-    initial={{ opacity: 0, y: 18 }}
-    whileInView={{ opacity: 1, y: 0 }}
-    viewport={{ once: true, amount: 0.08 }}
-    whileHover={{ y: -4 }}
-    transition={{ duration: 0.38, ease: EASE_OUT_EXPO }}
-    className="group flex flex-col justify-between rounded-xl border border-gray-200 dark:border-emerald-900 bg-white dark:bg-[#0D2112] p-3 shadow-xs hover:border-[#0AA725] hover:shadow-md transition-all duration-200"
-  >
-    <div>
-      <button
-        type="button"
-        onClick={() => onQuickView(product)}
-        className="flex h-32 w-full items-center justify-center rounded-lg bg-white p-2 overflow-hidden"
-      >
-        <img
-          src={product.image}
-          alt={product.title}
-          referrerPolicy="no-referrer"
-          className="max-h-full w-full object-contain transition-transform duration-300 group-hover:scale-105"
-        />
-      </button>
-      <button
-        type="button"
-        onClick={() => onQuickView(product)}
-        className="mt-2 text-left text-sm font-bold text-[#142314] dark:text-white hover:text-[#023F12] dark:hover:text-[#FACC15] transition-colors"
-      >
-        {product.title}
-      </button>
-      <p className="mt-1 line-clamp-2 text-xs text-gray-600 dark:text-emerald-100/75">{product.description}</p>
-      <div className="mt-2 flex items-center gap-1">
-        <div className="flex">
-          {Array.from({ length: 5 }).map((_, i) => (
-            <Star
-              key={i}
-              className={`h-3 w-3 ${
-                product.reviews > 0 && i < Math.round(product.rating)
-                  ? 'fill-current text-[#F5B400]'
-                  : 'text-gray-300 dark:text-emerald-800'
+}> = ({ product, currency = 'PKR', isSaved = false, onToggleSave, onAddToCart, onQuickView }) => {
+  const stockCount = 'stock' in product ? product.stock : 20;
+  const lowThresh = 'lowStockThreshold' in product ? product.lowStockThreshold : 5;
+  const outOfStock = stockCount <= 0;
+  const brandLabel = 'brand' in product ? product.brand : 'Karar Matab';
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 18 }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true, amount: 0.08 }}
+      transition={{ duration: 0.38, ease: EASE_OUT_EXPO }}
+      className="flex flex-col justify-between rounded-xl bg-white dark:bg-[#0D2112] p-3"
+    >
+      <div>
+        <div className="relative">
+          <div className="absolute left-2 top-2 z-10 flex flex-col gap-1">
+            {outOfStock ? (
+              <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-extrabold text-red-700">
+                Out of Stock
+              </span>
+            ) : (
+              stockCount <= lowThresh && (
+                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold text-amber-800">
+                  Low Stock
+                </span>
+              )
+            )}
+          </div>
+          {onToggleSave && (
+            <button
+              type="button"
+              onClick={() => onToggleSave(product)}
+              aria-label="Save to wishlist"
+              className={`absolute right-2 top-2 z-10 rounded-full p-1.5 transition-colors cursor-pointer ${
+                isSaved
+                  ? 'bg-[#EFF9EE] text-[#024414]'
+                  : 'bg-white/90 text-gray-400 hover:text-[#024414]'
               }`}
+            >
+              <Bookmark className={`h-3.5 w-3.5 ${isSaved ? 'fill-current' : ''}`} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onQuickView(product)}
+            className="flex h-32 w-full items-center justify-center rounded-lg bg-white p-2 overflow-hidden"
+          >
+            <img
+              src={product.image}
+              alt={product.title}
+              referrerPolicy="no-referrer"
+              className="max-h-full w-full object-contain"
             />
-          ))}
+          </button>
         </div>
-        <span className="text-xs font-semibold text-gray-600 dark:text-emerald-100/80 tabular-nums">
-          {product.reviews > 0 ? `${product.rating.toFixed(1)} (${product.reviews})` : 'No reviews yet'}
-        </span>
-      </div>
-      <div className="mt-2 flex items-baseline gap-2">
-        <span className="text-base font-extrabold text-[#023F12] dark:text-[#FACC15] tabular-nums">
-          {formatCurrency(product.price, currency)}
-        </span>
-        {product.originalPrice && (
-          <span className="text-xs text-gray-400 line-through tabular-nums">
-            {formatCurrency(product.originalPrice, currency)}
+        <p className="mt-2 text-[10px] font-bold uppercase tracking-wider text-[#0AA725]">
+          {brandLabel}
+        </p>
+        <button
+          type="button"
+          onClick={() => onQuickView(product)}
+          className="mt-0.5 text-left text-sm font-bold text-[#142314] dark:text-white"
+        >
+          {product.title}
+        </button>
+        <p className="mt-1 line-clamp-2 text-xs text-gray-600 dark:text-emerald-100/75">{product.description}</p>
+        <div className="mt-2 flex items-center gap-1">
+          <div className="flex">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <Star
+                key={i}
+                className={`h-3 w-3 ${
+                  product.reviews > 0 && i < Math.round(product.rating)
+                    ? 'fill-current text-[#F5B400]'
+                    : 'text-gray-300 dark:text-emerald-800'
+                }`}
+              />
+            ))}
+          </div>
+          <span className="text-xs font-semibold text-gray-600 dark:text-emerald-100/80 tabular-nums">
+            {product.reviews > 0 ? `${product.rating.toFixed(1)} (${product.reviews})` : 'No reviews yet'}
           </span>
+        </div>
+        <div className="mt-2 flex items-baseline gap-2">
+          <span className="text-base font-extrabold text-[#023F12] dark:text-[#FACC15] tabular-nums">
+            {formatCurrency(product.price, currency)}
+          </span>
+          {product.originalPrice && product.originalPrice > product.price && (
+            <span className="text-xs text-gray-400 line-through tabular-nums">
+              {formatCurrency(product.originalPrice, currency)}
+            </span>
+          )}
+        </div>
+      </div>
+      <div className="mt-3 flex gap-2">
+        {outOfStock ? (
+          <button
+            type="button"
+            disabled
+            className="flex-1 rounded-md bg-gray-200 px-3 py-2 text-xs font-bold text-gray-500 cursor-not-allowed"
+          >
+            Out of Stock
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => onAddToCart(product, false)}
+              className="btn-sheen flex flex-1 items-center justify-center gap-1.5 rounded-md bg-[#033F12] px-3 py-2 text-xs font-bold text-white hover:bg-[#055819] active:scale-[0.97] transition-all cursor-pointer"
+            >
+              <ShoppingCart className="h-3.5 w-3.5" />
+              Add to Cart
+            </button>
+            <button
+              type="button"
+              onClick={() => onAddToCart(product, true)}
+              className="btn-sheen rounded-md bg-[#FCE014] px-3 py-2 text-xs font-extrabold text-[#142314] hover:bg-[#f0d30e] active:scale-[0.97] transition-all cursor-pointer"
+            >
+              Buy Now
+            </button>
+          </>
         )}
       </div>
-    </div>
-    <div className="mt-3 flex gap-2">
-      <button
-        type="button"
-        onClick={() => onAddToCart(product, false)}
-        className="btn-sheen flex flex-1 items-center justify-center gap-1.5 rounded-md bg-[#033F12] px-3 py-2 text-xs font-bold text-white hover:bg-[#055819] active:scale-[0.97] transition-all"
-      >
-        <ShoppingCart className="h-3.5 w-3.5" />
-        Add to Cart
-      </button>
-      <button
-        type="button"
-        onClick={() => onAddToCart(product, true)}
-        className="btn-sheen rounded-md bg-[#FCE014] px-3 py-2 text-xs font-extrabold text-[#142314] hover:bg-[#f0d30e] active:scale-[0.97] transition-all"
-      >
-        Buy Now
-      </button>
-    </div>
-  </motion.div>
-);
+    </motion.div>
+  );
+};
 
 export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
   route,
   products,
   settings,
+  savedIds = [],
   onNavigate,
   onAddToCart,
   onQuickView,
+  onToggleSave,
 }) => {
   const catalogList: (ProductItem | StoreProduct)[] = products && products.length > 0 ? products : ALL_PRODUCTS;
   const currency = settings?.currency || 'PKR';
+  const [pageSort, setPageSort] = useState<'popular' | 'price-asc' | 'price-desc' | 'rating'>('popular');
+  const sortList = <T extends ProductItem | StoreProduct>(items: T[]): T[] => {
+    if (pageSort === 'price-asc') return [...items].sort((a, b) => a.price - b.price);
+    if (pageSort === 'price-desc') return [...items].sort((a, b) => b.price - a.price);
+    if (pageSort === 'rating') return [...items].sort((a, b) => b.rating - a.rating);
+    return [...items].sort((a, b) => b.reviews - a.reviews);
+  };
   const [consultForm, setConsultForm] = useState({
     name: '',
     phone: '',
@@ -425,28 +489,52 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
 
         {/* Switch between all 6 categories */}
         <div className="mx-auto max-w-[1040px] px-4 pt-6">
-          <div className="flex flex-wrap items-center gap-2 pb-6">
-            {HEALTH_CATEGORIES.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => onNavigate({ type: 'category', categoryId: c.id })}
-                className={`rounded-md px-3.5 py-1.5 text-xs font-bold transition-colors ${
-                  c.id === category.id
-                    ? 'bg-[#023F12] text-white'
-                    : 'border border-gray-200 bg-white text-gray-700 hover:border-[#0AA725]'
-                }`}
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4">
+            <div className="flex flex-wrap items-center gap-2">
+              {HEALTH_CATEGORIES.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => onNavigate({ type: 'category', categoryId: c.id })}
+                  className={`rounded-md px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                    c.id === category.id
+                      ? 'bg-[#023F12] text-white'
+                      : 'border border-gray-200 bg-white text-gray-700 hover:border-[#0AA725]'
+                  }`}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-2 text-xs">
+              <select
+                value={pageSort}
+                onChange={(e) => setPageSort(e.target.value as typeof pageSort)}
+                className="rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-bold text-[#142314]"
               >
-                {c.label}
+                <option value="popular">Popular</option>
+                <option value="price-asc">Price: Low to High</option>
+                <option value="price-desc">Price: High to Low</option>
+                <option value="rating">Top Rated</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => onNavigate({ type: 'shop', query: '' })}
+                className="rounded-lg border border-[#023F12]/25 px-2.5 py-1.5 text-xs font-bold text-[#023F12] hover:bg-[#EFF9EE] cursor-pointer whitespace-nowrap"
+              >
+                All Filters →
               </button>
-            ))}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {displayProducts.map((prod) => (
+            {sortList(displayProducts).map((prod) => (
               <ProductGridCard
                 key={prod.id}
                 product={prod}
+                currency={currency}
+                isSaved={savedIds.includes(prod.id)}
+                onToggleSave={onToggleSave}
                 onAddToCart={onAddToCart}
                 onQuickView={onQuickView}
               />
@@ -480,12 +568,38 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
               </p>
             </div>
           </div>
-          <div className="mx-auto max-w-[1040px] px-4 pt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {displayRemedies.map((prod) => (
+          <div className="mx-auto max-w-[1040px] px-4 pt-6 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-gray-600">
+              Showing <strong className="text-[#142314] tabular-nums">{displayRemedies.length}</strong> herbal remedies
+            </span>
+            <div className="flex items-center gap-2">
+              <select
+                value={pageSort}
+                onChange={(e) => setPageSort(e.target.value as typeof pageSort)}
+                className="rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-bold text-[#142314]"
+              >
+                <option value="popular">Popular</option>
+                <option value="price-asc">Price: Low to High</option>
+                <option value="price-desc">Price: High to Low</option>
+                <option value="rating">Top Rated</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => onNavigate({ type: 'shop', query: '' })}
+                className="rounded-lg border border-[#023F12]/25 px-2.5 py-1.5 text-xs font-bold text-[#023F12] hover:bg-[#EFF9EE] cursor-pointer"
+              >
+                All Filters →
+              </button>
+            </div>
+          </div>
+          <div className="mx-auto max-w-[1040px] px-4 pt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {sortList(displayRemedies).map((prod) => (
               <ProductGridCard
                 key={prod.id}
                 product={prod}
                 currency={currency}
+                isSaved={savedIds.includes(prod.id)}
+                onToggleSave={onToggleSave}
                 onAddToCart={onAddToCart}
                 onQuickView={onQuickView}
               />
@@ -517,12 +631,29 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
               </div>
             </div>
           </div>
-          <div className="mx-auto max-w-[1040px] px-4 pt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {displayHerbs.map((prod) => (
+          <div className="mx-auto max-w-[1040px] px-4 pt-6 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-gray-600">
+              Showing <strong className="text-[#142314] tabular-nums">{displayHerbs.length}</strong> pure herbs &amp; oils
+            </span>
+            <select
+              value={pageSort}
+              onChange={(e) => setPageSort(e.target.value as typeof pageSort)}
+              className="rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-bold text-[#142314]"
+            >
+              <option value="popular">Popular</option>
+              <option value="price-asc">Price: Low to High</option>
+              <option value="price-desc">Price: High to Low</option>
+              <option value="rating">Top Rated</option>
+            </select>
+          </div>
+          <div className="mx-auto max-w-[1040px] px-4 pt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {sortList(displayHerbs).map((prod) => (
               <ProductGridCard
                 key={prod.id}
                 product={prod}
                 currency={currency}
+                isSaved={savedIds.includes(prod.id)}
+                onToggleSave={onToggleSave}
                 onAddToCart={onAddToCart}
                 onQuickView={onQuickView}
               />
@@ -706,12 +837,29 @@ export const LinkedPageView: React.FC<LinkedPageViewProps> = ({
               </p>
             </div>
           </div>
-          <div className="mx-auto max-w-[1040px] px-4 pt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {displayCombos.map((prod) => (
+          <div className="mx-auto max-w-[1040px] px-4 pt-6 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-gray-600">
+              Showing <strong className="text-[#142314] tabular-nums">{displayCombos.length}</strong> value combos
+            </span>
+            <select
+              value={pageSort}
+              onChange={(e) => setPageSort(e.target.value as typeof pageSort)}
+              className="rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-bold text-[#142314]"
+            >
+              <option value="popular">Popular</option>
+              <option value="price-asc">Price: Low to High</option>
+              <option value="price-desc">Price: High to Low</option>
+              <option value="rating">Top Rated</option>
+            </select>
+          </div>
+          <div className="mx-auto max-w-[1040px] px-4 pt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {sortList(displayCombos).map((prod) => (
               <ProductGridCard
                 key={prod.id}
                 product={prod}
                 currency={currency}
+                isSaved={savedIds.includes(prod.id)}
+                onToggleSave={onToggleSave}
                 onAddToCart={onAddToCart}
                 onQuickView={onQuickView}
               />

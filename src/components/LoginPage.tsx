@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   AlertCircle,
   ArrowRight,
+  Camera,
   Check,
   Eye,
   EyeOff,
@@ -17,8 +18,12 @@ import {
 } from 'lucide-react';
 import { UserSession } from '../types/store';
 import { PullChainLamp } from './PullChainLamp';
-import { SignInLogoSplash } from './SignInLogoSplash';
 import { supabaseResetPassword, supabaseSignIn, supabaseSignUp } from '../lib/supabase';
+import {
+  readStoredMemberProfile,
+  resizeImageFileToDataUrl,
+  writeStoredMemberProfile,
+} from '../lib/memberProfile';
 
 const REMEMBERED_EMAIL_KEY = 'km_remembered_email_v1';
 
@@ -37,6 +42,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, onBackHome
   const [rememberMe, setRememberMe] = useState(true);
   const [lightsOn, setLightsOn] = useState(true);
   const [logoError, setLogoError] = useState(false);
+  const [photoDataUrl, setPhotoDataUrl] = useState('');
+  const [photoManuallySet, setPhotoManuallySet] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   const [authError, setAuthError] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
@@ -52,11 +61,58 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, onBackHome
       if (saved && saved.includes('@')) {
         setEmail(saved);
         setRememberMe(true);
+        const existingProfile = readStoredMemberProfile(saved);
+        if (existingProfile?.avatarUrl) {
+          setPhotoDataUrl(existingProfile.avatarUrl);
+        }
       }
     } catch {
       // ignore storage errors
     }
   }, []);
+
+  useEffect(() => {
+    if (photoManuallySet) return;
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setPhotoDataUrl('');
+      return;
+    }
+    const existingProfile = readStoredMemberProfile(cleanEmail);
+    setPhotoDataUrl(existingProfile?.avatarUrl || '');
+  }, [email, photoManuallySet]);
+
+  const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    setPhotoError(null);
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setPhotoError('Please choose a valid image file (JPG, PNG, or WebP).');
+      return;
+    }
+    try {
+      const resized = await resizeImageFileToDataUrl(file, 256);
+      setPhotoDataUrl(resized);
+      setPhotoManuallySet(true);
+      const cleanEmail = email.trim().toLowerCase();
+      if (cleanEmail && cleanEmail.includes('@')) {
+        writeStoredMemberProfile(cleanEmail, { avatarUrl: resized });
+      }
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : 'Unable to process image.');
+    }
+  };
+
+  const handleRemovePhoto = () => {
+    setPhotoDataUrl('');
+    setPhotoManuallySet(true);
+    setPhotoError(null);
+    const cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail && cleanEmail.includes('@')) {
+      writeStoredMemberProfile(cleanEmail, { avatarUrl: '' });
+    }
+  };
 
   const persistRememberedEmail = (cleanEmail: string) => {
     try {
@@ -173,8 +229,15 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, onBackHome
 
       if (resp.ok && data?.token) {
         persistRememberedEmail(cleanEmail);
+        if (photoManuallySet) {
+          writeStoredMemberProfile(cleanEmail, { avatarUrl: photoDataUrl });
+        }
         setPassword('');
-        onLoginSuccess({ ...(data as UserSession), provider: 'email' });
+        onLoginSuccess({
+          ...(data as UserSession),
+          avatarUrl: photoManuallySet ? photoDataUrl : (photoDataUrl || data.avatarUrl || ''),
+          provider: 'email',
+        });
         return;
       }
 
@@ -187,8 +250,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, onBackHome
         const fallbackSession = await tryDirectSupabase();
         if (fallbackSession?.token) {
           persistRememberedEmail(cleanEmail);
+          if (photoManuallySet) {
+            writeStoredMemberProfile(cleanEmail, { avatarUrl: photoDataUrl });
+          }
           setPassword('');
-          onLoginSuccess(fallbackSession);
+          onLoginSuccess({
+            ...fallbackSession,
+            avatarUrl: photoManuallySet ? photoDataUrl : (photoDataUrl || fallbackSession.avatarUrl || ''),
+          });
           return;
         }
       } catch (supaErr) {
@@ -203,8 +272,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, onBackHome
         const fallbackSession = await tryDirectSupabase();
         if (fallbackSession?.token) {
           persistRememberedEmail(cleanEmail);
+          if (photoManuallySet) {
+            writeStoredMemberProfile(cleanEmail, { avatarUrl: photoDataUrl });
+          }
           setPassword('');
-          onLoginSuccess(fallbackSession);
+          onLoginSuccess({
+            ...fallbackSession,
+            avatarUrl: photoManuallySet ? photoDataUrl : (photoDataUrl || fallbackSession.avatarUrl || ''),
+          });
           return;
         }
       } catch (supaErr) {
@@ -374,8 +449,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, onBackHome
             : 'border-white/12 bg-[#0F1B13]/88 backdrop-blur-xl shadow-[0_28px_72px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.08)] text-white'
         }`}
       >
-        <SignInLogoSplash open={authLoading} variant="translucent" contained />
-
         {/* Top-Right Moon / Sun Quick Light Toggle */}
         <button
           type="button"
@@ -398,30 +471,90 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, onBackHome
           compact
         />
 
-        {/* Softly Sculpted Center Brand Emblem */}
-        <div className="relative z-10 mt-1 flex justify-center">
-          <div
-            className={`flex h-20 w-20 items-center justify-center rounded-[26px] border transition-all duration-500 ${
-              lightsOn
-                ? 'border-white bg-gradient-to-br from-white via-[#F6FBF7] to-[#E5F2E8] shadow-[10px_12px_24px_rgba(2,63,18,0.12),-8px_-8px_20px_rgba(255,255,255,0.95)]'
-                : 'border-emerald-400/25 bg-gradient-to-br from-[#13331F] to-[#0A1E12] shadow-[0_14px_28px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.12)]'
-            }`}
+        {/* Softly Sculpted Center Profile Photo / Brand Emblem Upload Button */}
+        <div className="relative z-10 mt-1 flex flex-col items-center">
+          <input
+            ref={photoInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handlePhotoSelect}
+            className="hidden"
+            aria-label="Upload profile photo"
+          />
+          <button
+            type="button"
+            onClick={() => photoInputRef.current?.click()}
+            aria-label={photoDataUrl ? 'Change profile photo' : 'Upload profile photo'}
+            title={photoDataUrl ? 'Change profile photo' : 'Upload profile photo'}
+            className="group relative flex h-24 w-24 items-center justify-center rounded-[28px] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0AA725]"
           >
-            {!logoError ? (
-              <img
-                src="/assets/extracted/logo_leaf.png"
-                alt="Karar Matab emblem"
-                referrerPolicy="no-referrer"
-                onError={() => setLogoError(true)}
-                className="h-12 w-12 object-contain drop-shadow-[0_6px_12px_rgba(10,167,37,0.22)]"
-              />
-            ) : (
-              <Leaf
-                className={`h-10 w-10 ${lightsOn ? 'text-[#0AA725]' : 'text-[#4ADE80]'}`}
-                aria-hidden="true"
-              />
+            <div
+              className={`flex h-24 w-24 items-center justify-center overflow-hidden rounded-[28px] border transition-all duration-300 group-hover:scale-[1.03] ${
+                lightsOn
+                  ? 'border-white bg-gradient-to-br from-white via-[#F6FBF7] to-[#E5F2E8] shadow-[10px_12px_24px_rgba(2,63,18,0.12),-8px_-8px_20px_rgba(255,255,255,0.95)]'
+                  : 'border-emerald-400/25 bg-gradient-to-br from-[#13331F] to-[#0A1E12] shadow-[0_14px_28px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.12)]'
+              }`}
+            >
+              {photoDataUrl ? (
+                <img
+                  src={photoDataUrl}
+                  alt="Selected profile photo"
+                  className="h-full w-full object-cover"
+                />
+              ) : !logoError ? (
+                <img
+                  src="/assets/extracted/logo_leaf.png"
+                  alt="Karar Matab emblem"
+                  referrerPolicy="no-referrer"
+                  onError={() => setLogoError(true)}
+                  className="h-14 w-14 object-contain drop-shadow-[0_6px_12px_rgba(10,167,37,0.22)]"
+                />
+              ) : (
+                <Leaf
+                  className={`h-11 w-11 ${lightsOn ? 'text-[#0AA725]' : 'text-[#4ADE80]'}`}
+                  aria-hidden="true"
+                />
+              )}
+            </div>
+            <span
+              aria-hidden="true"
+              className="absolute -bottom-1.5 -right-1.5 flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-[#0AA725] text-white shadow-md transition-transform duration-200 group-hover:scale-110"
+            >
+              <Camera className="h-3.5 w-3.5" />
+            </span>
+          </button>
+
+          <div className="mt-2.5 flex items-center gap-2 text-[11px] font-semibold">
+            <button
+              type="button"
+              onClick={() => photoInputRef.current?.click()}
+              className={`hover:underline cursor-pointer ${
+                lightsOn ? 'text-[#026B1C]' : 'text-[#86EFAC]'
+              }`}
+            >
+              {photoDataUrl ? 'Change Photo' : 'Upload Profile Photo'}
+            </button>
+            {photoDataUrl && (
+              <>
+                <span aria-hidden="true" className={lightsOn ? 'text-gray-300' : 'text-white/25'}>
+                  ·
+                </span>
+                <button
+                  type="button"
+                  onClick={handleRemovePhoto}
+                  className={`hover:underline cursor-pointer ${
+                    lightsOn ? 'text-gray-500 hover:text-red-600' : 'text-white/55 hover:text-red-300'
+                  }`}
+                >
+                  Remove
+                </button>
+              </>
             )}
           </div>
+
+          {photoError && (
+            <p className="mt-1.5 text-[11px] font-semibold text-red-600">{photoError}</p>
+          )}
         </div>
 
         {/* Heading & Subtitle */}

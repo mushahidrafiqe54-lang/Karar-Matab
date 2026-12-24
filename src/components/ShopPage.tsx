@@ -10,6 +10,9 @@ import {
   Bookmark,
   ArrowLeft,
   X,
+  LayoutGrid,
+  List,
+  Scale,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { StoreProduct, StoreSettings, LanguageCode } from '../types/store';
@@ -53,8 +56,30 @@ export const ShopPage: React.FC<ShopPageProps> = ({
   const [selectedColor, setSelectedColor] = useState('all');
   const [availability, setAvailability] = useState<'all' | 'in-stock' | 'low-stock'>('all');
   const [minRating, setMinRating] = useState(0);
-  const [maxPrice, setMaxPrice] = useState(4000);
+  const catalogMaxPrice = useMemo(() => {
+    const highest = products.reduce((max, p) => Math.max(max, Number(p.price) || 0), 4000);
+    return Math.ceil(highest / 500) * 500;
+  }, [products]);
+  const [maxPrice, setMaxPrice] = useState(catalogMaxPrice);
   const [sortBy, setSortBy] = useState<SortOption>('popular');
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [compareOpen, setCompareOpen] = useState(false);
+
+  const toggleCompare = (productId: string) => {
+    setCompareIds((prev) => {
+      if (prev.includes(productId)) return prev.filter((id) => id !== productId);
+      if (prev.length >= 3) return [...prev.slice(1), productId];
+      return [...prev, productId];
+    });
+  };
+  const compareProducts = useMemo(
+    () =>
+      compareIds
+        .map((id) => products.find((p) => p.id === id))
+        .filter((p): p is StoreProduct => Boolean(p)),
+    [compareIds, products]
+  );
 
   const [aiLoading, setAiLoading] = useState(false);
   const [aiMatchedIds, setAiMatchedIds] = useState<string[] | null>(null);
@@ -193,7 +218,7 @@ export const ShopPage: React.FC<ShopPageProps> = ({
     setSelectedColor('all');
     setAvailability('all');
     setMinRating(0);
-    setMaxPrice(4000);
+    setMaxPrice(catalogMaxPrice);
     setAiMatchedIds(null);
     setAiSummary(null);
     setAiError(null);
@@ -403,9 +428,9 @@ export const ShopPage: React.FC<ShopPageProps> = ({
               <input
                 type="range"
                 min={500}
-                max={4000}
+                max={catalogMaxPrice}
                 step={100}
-                value={maxPrice}
+                value={Math.min(maxPrice, catalogMaxPrice)}
                 onChange={(e) => setMaxPrice(Number(e.target.value))}
                 className="w-full accent-[#024414]"
               />
@@ -498,6 +523,32 @@ export const ShopPage: React.FC<ShopPageProps> = ({
                 Showing <strong className="text-[#142314] dark:text-white tabular-nums">{filteredProducts.length}</strong> herbal products
               </p>
               <div className="flex items-center gap-2 text-xs">
+                <div className="inline-flex rounded-lg border border-gray-300 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('grid')}
+                    aria-label="Grid view"
+                    className={`rounded-md p-1.5 transition-colors cursor-pointer ${
+                      viewMode === 'grid'
+                        ? 'bg-[#024414] text-white'
+                        : 'text-gray-500 hover:text-[#142314] dark:text-gray-400'
+                    }`}
+                  >
+                    <LayoutGrid className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('list')}
+                    aria-label="List view"
+                    className={`rounded-md p-1.5 transition-colors cursor-pointer ${
+                      viewMode === 'list'
+                        ? 'bg-[#024414] text-white'
+                        : 'text-gray-500 hover:text-[#142314] dark:text-gray-400'
+                    }`}
+                  >
+                    <List className="h-3.5 w-3.5" />
+                  </button>
+                </div>
                 <span className="font-bold text-gray-600 dark:text-gray-300">Sort by:</span>
                 <select
                   value={sortBy}
@@ -530,113 +581,163 @@ export const ShopPage: React.FC<ShopPageProps> = ({
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div
+                className={
+                  viewMode === 'list'
+                    ? 'flex flex-col gap-3'
+                    : 'grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3'
+                }
+              >
                 {filteredProducts.map((prod, idx) => {
                   const isSaved = savedIds.includes(prod.id);
+                  const isCompared = compareIds.includes(prod.id);
+                  const outOfStock = prod.stock <= 0;
                   return (
                     <motion.div
                       key={prod.id}
                       initial={{ opacity: 0, y: 14, scale: 0.98 }}
                       animate={{ opacity: 1, y: 0, scale: 1 }}
-                      whileHover={{ y: -4 }}
                       transition={{
                         duration: 0.32,
                         delay: Math.min(idx * 0.035, 0.25),
                         ease: EASE_OUT_EXPO,
                       }}
-                      className="group flex flex-col justify-between rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-3.5 shadow-xs hover:border-[#0AA725] hover:shadow-md transition-all"
+                      className={`rounded-2xl bg-white dark:bg-[#101E13] p-3.5 ${
+                        viewMode === 'list'
+                          ? 'flex flex-col sm:flex-row sm:items-center gap-4'
+                          : 'flex flex-col justify-between'
+                      }`}
                     >
-                      <div>
-                        <div className="relative">
-                          {prod.stock <= prod.lowStockThreshold && prod.stock > 0 && (
-                            <span className="absolute left-2 top-2 z-10 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold text-amber-800">
-                              Low Stock ({prod.stock})
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => onToggleSave(prod)}
-                            aria-label="Save to wishlist"
-                            className={`absolute right-2 top-2 z-10 rounded-full p-1.5 transition-colors ${
-                              isSaved
-                                ? 'bg-[#EFF9EE] text-[#024414]'
-                                : 'bg-white/90 text-gray-400 hover:text-[#024414]'
-                            }`}
-                          >
-                            <Bookmark className={`h-3.5 w-3.5 ${isSaved ? 'fill-current' : ''}`} />
-                          </button>
+                      <div className={viewMode === 'list' ? 'flex flex-1 flex-col sm:flex-row sm:items-center gap-4 min-w-0' : ''}>
+                        <div className={`relative ${viewMode === 'list' ? 'sm:w-36 shrink-0' : ''}`}>
+                          <div className="absolute left-2 top-2 z-10 flex flex-col gap-1">
+                            {outOfStock ? (
+                              <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-extrabold text-red-700">
+                                Out of Stock
+                              </span>
+                            ) : (
+                              prod.stock <= prod.lowStockThreshold && (
+                                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold text-amber-800">
+                                  Low Stock ({prod.stock})
+                                </span>
+                              )
+                            )}
+                          </div>
+                          <div className="absolute right-2 top-2 z-10 flex flex-col gap-1">
+                            <button
+                              type="button"
+                              onClick={() => onToggleSave(prod)}
+                              aria-label="Save to wishlist"
+                              className={`rounded-full p-1.5 transition-colors cursor-pointer ${
+                                isSaved
+                                  ? 'bg-[#EFF9EE] text-[#024414]'
+                                  : 'bg-white/90 text-gray-400 hover:text-[#024414]'
+                              }`}
+                            >
+                              <Bookmark className={`h-3.5 w-3.5 ${isSaved ? 'fill-current' : ''}`} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => toggleCompare(prod.id)}
+                              aria-label="Compare product"
+                              title={isCompared ? 'Remove from compare' : 'Add to compare'}
+                              className={`rounded-full p-1.5 transition-colors cursor-pointer ${
+                                isCompared
+                                  ? 'bg-[#024414] text-[#FACC15]'
+                                  : 'bg-white/90 text-gray-400 hover:text-[#024414]'
+                              }`}
+                            >
+                              <Scale className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                           <button
                             type="button"
                             onClick={() => onQuickView(prod)}
-                            className="flex h-36 w-full items-center justify-center rounded-xl bg-white p-2 overflow-hidden"
+                            className={`flex w-full items-center justify-center rounded-xl bg-white p-2 overflow-hidden ${
+                              viewMode === 'list' ? 'h-28' : 'h-36'
+                            }`}
                           >
                             <img
                               src={prod.image}
                               alt={prod.title}
                               referrerPolicy="no-referrer"
-                              className="max-h-full max-w-full object-contain transition-transform duration-300 group-hover:scale-105"
+                              className="max-h-full max-w-full object-contain"
                             />
                           </button>
                         </div>
-                        <p className="mt-2.5 text-[10px] font-bold uppercase tracking-wider text-[#0AA725]">
-                          {prod.brand}
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => onQuickView(prod)}
-                          className="mt-0.5 text-left text-sm font-extrabold text-[#142314] dark:text-white hover:text-[#024414] dark:hover:text-[#FACC15]"
-                        >
-                          {prod.title}
-                        </button>
-                        <p className="mt-1 line-clamp-2 text-xs text-gray-600 dark:text-gray-300">
-                          {prod.shortDescription || prod.description}
-                        </p>
-                        <div className="mt-2 flex items-center gap-1">
-                          <div className="flex">
-                            {Array.from({ length: 5 }).map((_, i) => (
-                              <Star
-                                key={i}
-                                className={`h-3 w-3 ${
-                                  prod.reviews > 0 && i < Math.round(prod.rating)
-                                    ? 'fill-current text-[#F5B400]'
-                                    : 'text-gray-300 dark:text-emerald-800'
-                                }`}
-                              />
-                            ))}
-                          </div>
-                          <span className="text-xs font-semibold text-gray-500 dark:text-gray-400 tabular-nums">
-                            {prod.reviews > 0 ? `${prod.rating.toFixed(1)} (${prod.reviews})` : 'No reviews yet'}
-                          </span>
-                        </div>
-                        <div className="mt-2 flex items-baseline gap-2">
-                          <span className="text-base font-extrabold text-[#024414] dark:text-[#FACC15] tabular-nums">
-                            {formatCurrency(prod.price, settings.currency)}
-                          </span>
-                          {prod.originalPrice && (
-                            <span className="text-xs text-gray-400 line-through tabular-nums">
-                              {formatCurrency(prod.originalPrice, settings.currency)}
+                        <div className="min-w-0 flex-1">
+                          <p className="mt-2.5 sm:mt-0 text-[10px] font-bold uppercase tracking-wider text-[#0AA725]">
+                            {prod.brand}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => onQuickView(prod)}
+                            className="mt-0.5 text-left text-sm font-extrabold text-[#142314] dark:text-white"
+                          >
+                            {prod.title}
+                          </button>
+                          <p className="mt-1 line-clamp-2 text-xs text-gray-600 dark:text-gray-300">
+                            {prod.shortDescription || prod.description}
+                          </p>
+                          <div className="mt-2 flex items-center gap-1">
+                            <div className="flex">
+                              {Array.from({ length: 5 }).map((_, i) => (
+                                <Star
+                                  key={i}
+                                  className={`h-3 w-3 ${
+                                    prod.reviews > 0 && i < Math.round(prod.rating)
+                                      ? 'fill-current text-[#F5B400]'
+                                      : 'text-gray-300 dark:text-emerald-800'
+                                  }`}
+                                />
+                              ))}
+                            </div>
+                            <span className="text-xs font-semibold text-gray-500 dark:text-gray-400 tabular-nums">
+                              {prod.reviews > 0 ? `${prod.rating.toFixed(1)} (${prod.reviews})` : 'No reviews yet'}
                             </span>
-                          )}
+                          </div>
+                          <div className="mt-2 flex items-baseline gap-2">
+                            <span className="text-base font-extrabold text-[#024414] dark:text-[#FACC15] tabular-nums">
+                              {formatCurrency(prod.price, settings.currency)}
+                            </span>
+                            {prod.originalPrice && prod.originalPrice > prod.price && (
+                              <span className="text-xs text-gray-400 line-through tabular-nums">
+                                {formatCurrency(prod.originalPrice, settings.currency)}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
 
-                      <div className="mt-3 flex gap-2">
-                        <AddToBagMorphButton
-                          label={t.addToCart}
-                          productImage={prod.image}
-                          productTitle={prod.title}
-                          onAdd={() => onAddToCart(prod, false)}
-                          icon={<ShoppingCart className="h-3.5 w-3.5" />}
-                          className="btn-sheen flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#033F12] px-3 py-2 text-xs font-bold text-white hover:bg-[#055819] transition-colors cursor-pointer"
-                        />
-                        <motion.button
-                          type="button"
-                          whileTap={{ scale: 0.96 }}
-                          onClick={() => onAddToCart(prod, true)}
-                          className="btn-sheen rounded-lg bg-[#FCE014] px-3 py-2 text-xs font-extrabold text-[#142314] hover:bg-[#f0d30e] transition-colors"
-                        >
-                          {t.buyNow}
-                        </motion.button>
+                      <div className={`flex gap-2 ${viewMode === 'list' ? 'sm:flex-col sm:w-36 shrink-0' : 'mt-3'}`}>
+                        {outOfStock ? (
+                          <button
+                            type="button"
+                            disabled
+                            className="flex-1 rounded-lg bg-gray-200 dark:bg-emerald-950 px-3 py-2 text-xs font-bold text-gray-500 cursor-not-allowed"
+                          >
+                            Out of Stock
+                          </button>
+                        ) : (
+                          <>
+                            <AddToBagMorphButton
+                              label={t.addToCart}
+                              productImage={prod.image}
+                              productTitle={prod.title}
+                              onAdd={() => onAddToCart(prod, false)}
+                              icon={<ShoppingCart className="h-3.5 w-3.5" />}
+                              className="btn-sheen flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#033F12] px-3 py-2 text-xs font-bold text-white hover:bg-[#055819] transition-colors cursor-pointer"
+                            />
+                            <motion.button
+                              type="button"
+                              whileTap={{ scale: 0.96 }}
+                              onClick={() => onAddToCart(prod, true)}
+                              className="btn-sheen rounded-lg bg-[#FCE014] px-3 py-2 text-xs font-extrabold text-[#142314] hover:bg-[#f0d30e] transition-colors cursor-pointer"
+                            >
+                              {t.buyNow}
+                            </motion.button>
+                          </>
+                        )}
                       </div>
                     </motion.div>
                   );
@@ -646,6 +747,167 @@ export const ShopPage: React.FC<ShopPageProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Floating Compare Tray */}
+      <AnimatePresence>
+        {compareProducts.length > 0 && (
+          <motion.div
+            initial={{ y: 80, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={{ y: 80, opacity: 0 }}
+            className="fixed bottom-4 left-1/2 z-40 -translate-x-1/2 w-[min(94vw,680px)] rounded-2xl border border-[#0AA725]/50 bg-[#023F12] px-4 py-3 text-white shadow-2xl flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Scale className="h-4 w-4 text-[#FACC15] shrink-0" />
+              <div className="flex items-center gap-1.5 overflow-x-auto">
+                {compareProducts.map((cp) => (
+                  <span
+                    key={cp.id}
+                    className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-bold whitespace-nowrap"
+                  >
+                    <span className="max-w-[100px] truncate">{cp.title}</span>
+                    <button
+                      type="button"
+                      onClick={() => toggleCompare(cp.id)}
+                      aria-label={`Remove ${cp.title} from compare`}
+                      className="text-white/75 hover:text-[#FACC15] cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setCompareIds([])}
+                className="text-[11px] font-semibold text-white/75 hover:text-white cursor-pointer"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={() => setCompareOpen(true)}
+                className="rounded-lg bg-[#FCE014] px-3.5 py-1.5 text-xs font-extrabold text-[#142314] hover:bg-[#f0d30e] cursor-pointer"
+              >
+                Compare ({compareProducts.length})
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Side-by-Side Compare Modal */}
+      <AnimatePresence>
+        {compareOpen && compareProducts.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setCompareOpen(false);
+            }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto"
+          >
+            <motion.div
+              initial={{ scale: 0.94, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.94, opacity: 0 }}
+              className="w-full max-w-[880px] max-h-[90vh] overflow-y-auto rounded-2xl bg-white dark:bg-[#0D2112] p-5 shadow-2xl border border-gray-200 dark:border-emerald-900"
+            >
+              <div className="flex items-center justify-between border-b border-gray-200 dark:border-emerald-900 pb-3 mb-4">
+                <h3 className="text-lg font-extrabold text-[#023F12] dark:text-white flex items-center gap-2">
+                  <Scale className="h-5 w-5 text-[#0AA725]" />
+                  Compare Herbal Remedies
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setCompareOpen(false)}
+                  className="rounded-full p-1.5 text-gray-500 hover:bg-gray-100 dark:hover:bg-emerald-900 cursor-pointer"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                {compareProducts.map((cp) => (
+                  <div
+                    key={cp.id}
+                    className="flex flex-col justify-between rounded-xl border border-gray-200 dark:border-emerald-800 bg-[#F9FCF8] dark:bg-[#06140A] p-3.5"
+                  >
+                    <div>
+                      <div className="flex h-28 items-center justify-center rounded-lg bg-white p-2">
+                        <img
+                          src={cp.image}
+                          alt={cp.title}
+                          referrerPolicy="no-referrer"
+                          className="max-h-full max-w-full object-contain"
+                        />
+                      </div>
+                      <h4 className="mt-2.5 text-sm font-extrabold text-[#142314] dark:text-white">
+                        {cp.title}
+                      </h4>
+                      <p className="mt-1 text-base font-black text-[#024414] dark:text-[#FACC15] tabular-nums">
+                        {formatCurrency(cp.price, settings.currency)}
+                      </p>
+                      <dl className="mt-3 space-y-1.5 text-xs border-t border-gray-200 dark:border-emerald-900 pt-2.5">
+                        <div className="flex justify-between gap-2">
+                          <dt className="text-gray-500">Brand</dt>
+                          <dd className="font-bold text-[#142314] dark:text-white text-right">{cp.brand}</dd>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <dt className="text-gray-500">Rating</dt>
+                          <dd className="font-bold text-[#142314] dark:text-white">
+                            {cp.reviews > 0 ? `${cp.rating.toFixed(1)}★ (${cp.reviews})` : 'New'}
+                          </dd>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <dt className="text-gray-500">Stock</dt>
+                          <dd className={`font-bold ${cp.stock > 0 ? 'text-[#0AA725]' : 'text-red-600'}`}>
+                            {cp.stock > 0 ? `${cp.stock} in stock` : 'Out of Stock'}
+                          </dd>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <dt className="text-gray-500">Packs</dt>
+                          <dd className="font-semibold text-[#142314] dark:text-emerald-100 text-right">
+                            {cp.sizes?.join(', ') || 'Standard'}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-gray-500">Ingredients</dt>
+                          <dd className="font-semibold text-[#142314] dark:text-emerald-100 mt-0.5 line-clamp-2">
+                            {cp.ingredients}
+                          </dd>
+                        </div>
+                      </dl>
+                    </div>
+                    <div className="mt-3 flex gap-1.5">
+                      <button
+                        type="button"
+                        disabled={cp.stock <= 0}
+                        onClick={() => {
+                          onAddToCart(cp, false);
+                          setCompareOpen(false);
+                        }}
+                        className="flex-1 rounded-lg bg-[#033F12] py-2 text-xs font-bold text-white hover:bg-[#055819] disabled:opacity-50 cursor-pointer"
+                      >
+                        Add to Cart
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleCompare(cp.id)}
+                        className="rounded-lg border border-gray-300 dark:border-emerald-800 px-2.5 py-2 text-xs font-bold text-gray-600 dark:text-emerald-200 cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

@@ -34,7 +34,7 @@ import { formatCurrency } from '../i18n/translations';
 import { ThermalReceiptPrinter } from './ThermalReceiptPrinter';
 import { PeelCodeSticker } from './PeelCodeSticker';
 import { PaymentMethodId } from './PaymentMethodModal';
-import { PaymentCardBrandBadge } from './PaymentBrandIcons';
+import { PaymentCardBrandBadge, UblBankBrandIcon } from './PaymentBrandIcons';
 
 export interface CartEntry {
   id: string;
@@ -59,9 +59,13 @@ export interface OrderRecord {
   createdAt: string;
   statusStep: number;
   paymentMethod?: string;
+  paymentStatus?: string;
+  shippingMethod?: string;
   subtotal?: number;
   shippingFee?: number;
+  taxAmount?: number;
   discountAmount?: number;
+  couponCode?: string;
   emailSent?: boolean;
   emailError?: string | null;
   emailDraft?: { gmailUrl?: string; mailtoUrl?: string } | null;
@@ -69,7 +73,7 @@ export interface OrderRecord {
 
 interface CartDrawerProps {
   isOpen: boolean;
-  initialView?: 'bag' | 'checkout';
+  initialView?: 'bag' | 'saved' | 'orders' | 'checkout';
   onClose: () => void;
   items: CartEntry[];
   savedItems: (ProductItem | StoreProduct)[];
@@ -90,6 +94,8 @@ interface CartDrawerProps {
   onMoveSavedToBag: (product: ProductItem | StoreProduct) => void;
   onOpenTrackOrder: (trackingId?: string) => void;
   onProceedToCheckout: () => void;
+  onReorder?: (order: OrderRecord) => void;
+  onBrowseShop?: () => void;
 }
 
 const DEFAULT_COUPONS: CouponRecord[] = [
@@ -128,12 +134,12 @@ const CARD_VISUALS: {
   },
   {
     id: 'ibft',
-    title: 'Bank Card (Meezan IBFT)',
+    title: 'Bank Card (All Banks · IBFT)',
     cardTitle: 'Meezan Bank',
     tag: 'BANK IBFT',
     gradient: 'linear-gradient(135deg, #1E293B 0%, #334155 52%, #94A3B8 100%)',
     swatchGradient: 'linear-gradient(135deg, #1E293B, #64748B)',
-    subtitle: () => 'IBAN · Karar Matab Official',
+    subtitle: () => 'Select any bank card below',
   },
   {
     id: 'card',
@@ -156,6 +162,104 @@ const CARD_VISUALS: {
     gradient: 'linear-gradient(135deg, #451A03 0%, #B45309 52%, #FBBF24 100%)',
     swatchGradient: 'linear-gradient(135deg, #78350F, #F59E0B)',
     subtitle: () => 'Pay cash at your doorstep',
+  },
+];
+
+interface BankCardOption {
+  id: string;
+  name: string;
+  shortName: string;
+  code: string;
+  tag: string;
+  gradient: string;
+  accentBg: string;
+  transferNote: string;
+  logoUrl?: string;
+  brandIcon?: 'ubl';
+}
+
+const PAKISTAN_BANK_CARDS: BankCardOption[] = [
+  {
+    id: 'meezan',
+    name: 'Meezan Bank Ltd',
+    shortName: 'Meezan Bank',
+    code: 'MEZN',
+    tag: 'MEEZAN IBFT',
+    gradient: 'linear-gradient(135deg, #3B0764 0%, #5B217D 52%, #15803D 100%)',
+    accentBg: '#5B217D',
+    transferNote: 'Meezan Bank Ltd · Karar Matab · IBAN PK12MEZN00020101',
+  },
+  {
+    id: 'hbl',
+    name: 'Habib Bank (HBL)',
+    shortName: 'HBL Bank',
+    code: 'HBL',
+    tag: 'HBL IBFT',
+    gradient: 'linear-gradient(135deg, #064E3B 0%, #008269 58%, #34D399 100%)',
+    accentBg: '#008269',
+    transferNote: 'HBL · Karar Matab Official · IBFT / Raast Transfer',
+    logoUrl: '/assets/aistudio/image_33266868.png',
+  },
+  {
+    id: 'ubl',
+    name: 'United Bank (UBL)',
+    shortName: 'UBL Bank',
+    code: 'UBL',
+    tag: 'UBL IBFT',
+    gradient: 'linear-gradient(135deg, #0B3A75 0%, #007DC3 55%, #38BDF8 100%)',
+    accentBg: '#007DC3',
+    transferNote: 'UBL · Karar Matab Official · IBFT / Raast Transfer',
+    brandIcon: 'ubl',
+  },
+  {
+    id: 'mcb',
+    name: 'MCB Bank',
+    shortName: 'MCB Bank',
+    code: 'MCB',
+    tag: 'MCB IBFT',
+    gradient: 'linear-gradient(135deg, #1E293B 0%, #0F4C5C 55%, #22C55E 100%)',
+    accentBg: '#0F4C5C',
+    transferNote: 'MCB Bank · Karar Matab Official · IBFT / Raast Transfer',
+  },
+  {
+    id: 'abl',
+    name: 'Allied Bank (ABL)',
+    shortName: 'Allied Bank',
+    code: 'ABL',
+    tag: 'ABL IBFT',
+    gradient: 'linear-gradient(135deg, #172554 0%, #1E40AF 58%, #F59E0B 100%)',
+    accentBg: '#1E40AF',
+    transferNote: 'Allied Bank · Karar Matab Official · IBFT / Raast Transfer',
+  },
+  {
+    id: 'alfalah',
+    name: 'Bank Alfalah',
+    shortName: 'Bank Alfalah',
+    code: 'BAFL',
+    tag: 'ALFALAH IBFT',
+    gradient: 'linear-gradient(135deg, #450A0A 0%, #B91C1C 58%, #F87171 100%)',
+    accentBg: '#B91C1C',
+    transferNote: 'Bank Alfalah · Karar Matab Official · IBFT / Raast Transfer',
+  },
+  {
+    id: 'faysal',
+    name: 'Faysal Bank',
+    shortName: 'Faysal Bank',
+    code: 'FABL',
+    tag: 'FAYSAL IBFT',
+    gradient: 'linear-gradient(135deg, #083344 0%, #0E7490 58%, #2DD4BF 100%)',
+    accentBg: '#0E7490',
+    transferNote: 'Faysal Bank · Karar Matab Official · IBFT / Raast Transfer',
+  },
+  {
+    id: 'askari',
+    name: 'Askari Bank',
+    shortName: 'Askari Bank',
+    code: 'AKBL',
+    tag: 'ASKARI IBFT',
+    gradient: 'linear-gradient(135deg, #111827 0%, #374151 55%, #0EA5E9 100%)',
+    accentBg: '#1F2937',
+    transferNote: 'Askari Bank · Karar Matab Official · IBFT / Raast Transfer',
   },
 ];
 
@@ -219,6 +323,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   onSaveCartItem,
   onMoveSavedToBag,
   onOpenTrackOrder,
+  onReorder,
+  onBrowseShop,
 }) => {
   const [activeTab, setActiveTab] = useState<'bag' | 'saved' | 'orders'>('bag');
   const [viewMode, setViewMode] = useState<'bag' | 'checkout'>('bag');
@@ -227,6 +333,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   // Payment & delivery state
   const defaultAddr = savedAddresses.find((a) => a.isDefault) || savedAddresses[0];
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodId>('jazzcash');
+  const [selectedBankId, setSelectedBankId] = useState<string>('meezan');
   const [shippingMethod, setShippingMethod] = useState<'standard' | 'express'>('standard');
   const [cardNumber, setCardNumber] = useState('');
   const [cardExpiry, setCardExpiry] = useState('');
@@ -249,8 +356,13 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   // Sync open viewMode + prefill user info when opened
   useEffect(() => {
     if (isOpen) {
-      setViewMode(initialView);
-      setActiveTab('bag');
+      if (initialView === 'checkout') {
+        setViewMode('checkout');
+        setActiveTab('bag');
+      } else {
+        setViewMode('bag');
+        setActiveTab(initialView);
+      }
       setFormError(null);
       if (session?.name && !name) setName(session.name);
       if (session?.email && !email) setEmail(session.email);
@@ -307,15 +419,6 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const applyPromoCode = async (raw: string) => {
     const code = raw.trim().toUpperCase();
     if (!code) return;
-    const localMatch = activeCoupons.find(
-      (c) => c.code.toUpperCase() === code && c.active
-    );
-    if (localMatch) {
-      onApplyPromo(code);
-      setPromoInput(code);
-      setPromoError(null);
-      return;
-    }
     try {
       const resp = await fetch('/api/coupons/validate', {
         method: 'POST',
@@ -327,10 +430,20 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         setPromoInput(code);
         setPromoError(null);
       } else {
-        setPromoError('Invalid code. Try KARAR20, HIKMAT10, or FREESHIP.');
+        const errData = await resp.json().catch(() => ({}));
+        setPromoError(errData.error || 'Invalid or expired coupon code.');
       }
     } catch {
-      setPromoError('Invalid code. Try KARAR20, HIKMAT10, or FREESHIP.');
+      const localMatch = activeCoupons.find(
+        (c) => c.code.toUpperCase() === code && c.active
+      );
+      if (localMatch) {
+        onApplyPromo(code);
+        setPromoInput(code);
+        setPromoError(null);
+      } else {
+        setPromoError('Could not validate coupon code. Please try again.');
+      }
     }
   };
 
@@ -370,6 +483,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       return;
     }
 
+    if (submitting) return;
     setFormError(null);
     setSubmitting(true);
 
@@ -379,7 +493,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
     let createdOrder: OrderRecord | null = null;
     try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const idempotencyKey =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? `km_${crypto.randomUUID().replace(/-/g, '')}`
+          : `km_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': idempotencyKey,
+      };
       const authToken = sessionToken || session?.token;
       if (authToken) headers.Authorization = `Bearer ${authToken}`;
       const resp = await fetch('/api/orders', {
@@ -674,16 +795,30 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                             <span className="text-xs font-extrabold text-[#142314] tabular-nums">
                               {formatCurrency(ord.total, currency)}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onClose();
-                                onOpenTrackOrder(ord.trackingId);
-                              }}
-                              className="text-xs font-bold text-[#0AA725] hover:underline"
-                            >
-                              Track Package →
-                            </button>
+                            <div className="flex items-center gap-2">
+                              {onReorder && Array.isArray(ord.items) && ord.items.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onReorder(ord);
+                                    setActiveTab('bag');
+                                  }}
+                                  className="rounded-md border border-[#023F12]/25 bg-[#F2FBF0] px-2 py-0.5 text-[10.5px] font-bold text-[#023F12] hover:bg-[#023F12] hover:text-white transition-colors cursor-pointer"
+                                >
+                                  Reorder
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onClose();
+                                  onOpenTrackOrder(ord.trackingId);
+                                }}
+                                className="text-xs font-bold text-[#0AA725] hover:underline"
+                              >
+                                Track Package →
+                              </button>
+                            </div>
                           </div>
                         </div>
                       ))}
@@ -731,6 +866,18 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     <p className="mt-1 max-w-[230px] text-xs text-gray-500">
                       Add any Karar Matab herbal remedy to preview it here.
                     </p>
+                    {onBrowseShop && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onBrowseShop();
+                        }}
+                        className="mt-4 rounded-xl bg-[#023F12] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#055819] transition-colors cursor-pointer"
+                      >
+                        Browse Remedies
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-2.5">
@@ -1219,7 +1366,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                               <div className="px-4 py-2.5 bg-[#FAFDF9]">
                                 <p className="text-[11px] font-semibold text-[#024414]">
                                   {paymentMethod === 'ibft'
-                                    ? 'Meezan Bank Ltd · Karar Matab · IBAN PK12MEZN00020101'
+                                    ? (PAKISTAN_BANK_CARDS.find((b) => b.id === selectedBankId) || PAKISTAN_BANK_CARDS[0]).transferNote
                                     : 'Send to Karar Matab Account: +92 300 0485271'}
                                 </p>
                                 <input
@@ -1334,6 +1481,21 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       {(() => {
                         const activeCard =
                           CARD_VISUALS.find((c) => c.id === paymentMethod) || CARD_VISUALS[0];
+                        const activeBank =
+                          PAKISTAN_BANK_CARDS.find((b) => b.id === selectedBankId) || PAKISTAN_BANK_CARDS[0];
+                        const previewKey =
+                          paymentMethod === 'ibft' ? `ibft-${activeBank.id}` : activeCard.id;
+                        const previewGradient =
+                          paymentMethod === 'ibft' ? activeBank.gradient : activeCard.gradient;
+                        const previewTitle =
+                          paymentMethod === 'ibft' ? activeBank.shortName : activeCard.cardTitle;
+                        const previewSubtitle =
+                          paymentMethod === 'ibft'
+                            ? `${activeBank.name} · IBFT / Raast`
+                            : activeCard.subtitle(phone, cardNumber, cardExpiry);
+                        const previewTag =
+                          paymentMethod === 'ibft' ? activeBank.tag : activeCard.tag;
+
                         return (
                           <div className="rounded-[24px] border border-white/10 bg-[#121418] p-5 text-white shadow-[0_24px_60px_rgba(0,0,0,0.3)]">
                             {/* Header Row: Payment Method + Animated Total */}
@@ -1354,13 +1516,13 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                             <div className="my-4" style={{ perspective: '900px' }}>
                               <AnimatePresence mode="wait">
                                 <motion.div
-                                  key={activeCard.id}
+                                  key={previewKey}
                                   initial={{ opacity: 0, rotateY: -22, scale: 0.94 }}
                                   animate={{ opacity: 1, rotateY: 0, scale: 1 }}
                                   exit={{ opacity: 0, rotateY: 22, scale: 0.94 }}
                                   transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
                                   style={{
-                                    background: activeCard.gradient,
+                                    background: previewGradient,
                                     transformStyle: 'preserve-3d',
                                   }}
                                   className="relative mx-auto aspect-[1.72/1] w-full max-w-[330px] overflow-hidden rounded-2xl border border-white/20 p-4 shadow-[0_18px_38px_rgba(0,0,0,0.48)] flex flex-col justify-between"
@@ -1372,7 +1534,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
                                   <div className="relative z-10 flex items-center justify-between">
                                     <span className="text-xs font-extrabold tracking-wide text-white drop-shadow-xs">
-                                      {activeCard.cardTitle}
+                                      {previewTitle}
                                     </span>
                                     <span className="text-[10px] font-bold uppercase tracking-widest text-white/75">
                                       Karar Matab
@@ -1384,10 +1546,30 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                                       <div className="h-6 w-8 rounded-md border border-white/35 bg-gradient-to-br from-white/30 to-white/10 shadow-inner" />
                                       <Wifi className="h-4 w-4 rotate-90 text-white/80" />
                                     </div>
-                                    <PaymentCardBrandBadge
-                                      method={activeCard.id}
-                                      className="h-11 w-11 shrink-0"
-                                    />
+                                    {paymentMethod === 'ibft' && activeBank.brandIcon === 'ubl' ? (
+                                      <UblBankBrandIcon className="h-11 w-[84px] shrink-0 overflow-hidden rounded-xl shadow-[0_6px_16px_rgba(0,0,0,0.35)] ring-1 ring-white/40" />
+                                    ) : paymentMethod === 'ibft' && activeBank.logoUrl ? (
+                                      <span className="flex h-10 shrink-0 items-center justify-center rounded-xl bg-white px-2.5 py-1.5 shadow-[0_6px_16px_rgba(0,0,0,0.35)] ring-1 ring-white/50">
+                                        <img
+                                          src={activeBank.logoUrl}
+                                          alt={activeBank.shortName}
+                                          referrerPolicy="no-referrer"
+                                          className="h-5 w-auto max-w-[82px] object-contain"
+                                        />
+                                      </span>
+                                    ) : paymentMethod === 'ibft' && activeBank.id !== 'meezan' ? (
+                                      <span
+                                        style={{ backgroundColor: activeBank.accentBg }}
+                                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/35 text-[11px] font-black tracking-tight text-white shadow-[0_6px_16px_rgba(0,0,0,0.35)]"
+                                      >
+                                        {activeBank.code}
+                                      </span>
+                                    ) : (
+                                      <PaymentCardBrandBadge
+                                        method={activeCard.id}
+                                        className="h-11 w-11 shrink-0"
+                                      />
+                                    )}
                                   </div>
 
                                   <div className="relative z-10 flex items-end justify-between gap-2">
@@ -1396,11 +1578,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                                         {name.trim() || 'Valued Customer'}
                                       </p>
                                       <p className="text-[10px] font-medium text-white/75 tabular-nums truncate">
-                                        {activeCard.subtitle(phone, cardNumber, cardExpiry)}
+                                        {previewSubtitle}
                                       </p>
                                     </div>
                                     <span className="shrink-0 text-[10.5px] font-black tracking-[0.12em] text-white/95">
-                                      {activeCard.tag}
+                                      {previewTag}
                                     </span>
                                   </div>
                                 </motion.div>
@@ -1411,45 +1593,135 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                             <div className="space-y-1.5">
                               {CARD_VISUALS.map((cardOpt) => {
                                 const isSelected = cardOpt.id === paymentMethod;
+                                const isBankRow = cardOpt.id === 'ibft';
                                 return (
-                                  <button
-                                    key={cardOpt.id}
-                                    type="button"
-                                    onClick={() => {
-                                      setPaymentMethod(cardOpt.id);
-                                      setFormError(null);
-                                    }}
-                                    className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left transition-all cursor-pointer ${
-                                      isSelected
-                                        ? 'bg-white/12 ring-1 ring-white/25'
-                                        : 'hover:bg-white/6'
-                                    }`}
-                                  >
-                                    <div className="flex items-center gap-2.5 min-w-0">
-                                      <PaymentCardBrandBadge
-                                        method={cardOpt.id}
-                                        className={cardOpt.id === 'ibft' ? 'h-6 w-6 shrink-0 mx-0.5' : 'h-6 w-7 shrink-0 rounded-md p-0.5'}
-                                      />
-                                      <div className="min-w-0">
-                                        <p className="truncate text-xs font-bold text-white leading-tight">
-                                          {cardOpt.title}
-                                        </p>
-                                        <p className="truncate text-[10px] text-white/55">
-                                          {cardOpt.subtitle(phone, cardNumber, cardExpiry)}
-                                        </p>
-                                      </div>
-                                    </div>
-
-                                    <span
-                                      className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition-all ${
+                                  <div key={cardOpt.id} className="space-y-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setPaymentMethod(cardOpt.id);
+                                        setFormError(null);
+                                      }}
+                                      className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left transition-all cursor-pointer ${
                                         isSelected
-                                          ? 'bg-white text-[#121418]'
-                                          : 'border border-white/25 bg-transparent'
+                                          ? 'bg-white/12 ring-1 ring-white/25'
+                                          : 'hover:bg-white/6'
                                       }`}
                                     >
-                                      {isSelected && <Check className="h-2.5 w-2.5 stroke-[3]" />}
-                                    </span>
-                                  </button>
+                                      <div className="flex items-center gap-2.5 min-w-0">
+                                        {isBankRow && isSelected && activeBank.brandIcon === 'ubl' ? (
+                                          <UblBankBrandIcon className="h-6 w-11 shrink-0 overflow-hidden rounded-md shadow-xs ring-1 ring-white/30" />
+                                        ) : isBankRow && isSelected && activeBank.logoUrl ? (
+                                          <span className="flex h-6 w-9 shrink-0 items-center justify-center rounded-md bg-white px-1 py-0.5 shadow-xs">
+                                            <img
+                                              src={activeBank.logoUrl}
+                                              alt={activeBank.shortName}
+                                              referrerPolicy="no-referrer"
+                                              className="h-3.5 w-auto object-contain"
+                                            />
+                                          </span>
+                                        ) : (
+                                          <PaymentCardBrandBadge
+                                            method={cardOpt.id}
+                                            className={isBankRow ? 'h-6 w-6 shrink-0 mx-0.5' : 'h-6 w-7 shrink-0 rounded-md p-0.5'}
+                                          />
+                                        )}
+                                        <div className="min-w-0">
+                                          <p className="truncate text-xs font-bold text-white leading-tight">
+                                            {isBankRow && isSelected
+                                              ? `Bank Card · ${activeBank.shortName}`
+                                              : cardOpt.title}
+                                          </p>
+                                          <p className="truncate text-[10px] text-white/55">
+                                            {isBankRow
+                                              ? `${PAKISTAN_BANK_CARDS.length} banks available · Tap to choose`
+                                              : cardOpt.subtitle(phone, cardNumber, cardExpiry)}
+                                          </p>
+                                        </div>
+                                      </div>
+
+                                      <span
+                                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition-all ${
+                                          isSelected
+                                            ? 'bg-white text-[#121418]'
+                                            : 'border border-white/25 bg-transparent'
+                                        }`}
+                                      >
+                                        {isSelected && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                                      </span>
+                                    </button>
+
+                                    {/* Expandable Grid of ALL Bank Cards directly underneath Bank Card */}
+                                    <AnimatePresence initial={false}>
+                                      {isBankRow && isSelected && (
+                                        <motion.div
+                                          key="all-bank-cards"
+                                          initial={{ opacity: 0, height: 0 }}
+                                          animate={{ opacity: 1, height: 'auto' }}
+                                          exit={{ opacity: 0, height: 0 }}
+                                          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                                          className="overflow-hidden"
+                                        >
+                                          <div className="grid grid-cols-2 gap-2 pt-1 pb-1.5">
+                                            {PAKISTAN_BANK_CARDS.map((bank) => {
+                                              const bankActive = selectedBankId === bank.id;
+                                              return (
+                                                <button
+                                                  key={bank.id}
+                                                  type="button"
+                                                  onClick={() => {
+                                                    setSelectedBankId(bank.id);
+                                                    setPaymentMethod('ibft');
+                                                    setFormError(null);
+                                                  }}
+                                                  style={{ background: bank.gradient }}
+                                                  className={`group relative overflow-hidden rounded-xl p-2.5 text-left border transition-all cursor-pointer ${
+                                                    bankActive
+                                                      ? 'border-[#4ADE80] ring-2 ring-[#4ADE80]/45 shadow-lg scale-[1.01]'
+                                                      : 'border-white/15 opacity-90 hover:opacity-100 hover:border-white/40'
+                                                  }`}
+                                                >
+                                                  <div className="flex items-center justify-between gap-1">
+                                                    <span className="truncate text-[10.5px] font-extrabold text-white">
+                                                      {bank.shortName}
+                                                    </span>
+                                                    <span
+                                                      className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full ${
+                                                        bankActive
+                                                          ? 'bg-[#4ADE80] text-[#052E16]'
+                                                          : 'border border-white/40'
+                                                      }`}
+                                                    >
+                                                      {bankActive && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                                                    </span>
+                                                  </div>
+                                                  <div className="mt-2.5 flex items-end justify-between gap-1">
+                                                    <div className="h-3.5 w-5 rounded-[3px] border border-white/40 bg-white/20" />
+                                                    {bank.brandIcon === 'ubl' ? (
+                                                      <UblBankBrandIcon className="h-[22px] w-11 shrink-0 overflow-hidden rounded-md shadow-xs ring-1 ring-white/35" />
+                                                    ) : bank.logoUrl ? (
+                                                      <span className="flex h-5 items-center justify-center rounded-md bg-white/95 px-1.5 py-0.5 shadow-xs">
+                                                        <img
+                                                          src={bank.logoUrl}
+                                                          alt={bank.shortName}
+                                                          referrerPolicy="no-referrer"
+                                                          className="h-3 w-auto object-contain"
+                                                        />
+                                                      </span>
+                                                    ) : (
+                                                      <span className="text-[9.5px] font-black tracking-wider text-white/90">
+                                                        {bank.code}
+                                                      </span>
+                                                    )}
+                                                  </div>
+                                                </button>
+                                              );
+                                            })}
+                                          </div>
+                                        </motion.div>
+                                      )}
+                                    </AnimatePresence>
+                                  </div>
                                 );
                               })}
                             </div>

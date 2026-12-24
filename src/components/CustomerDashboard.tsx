@@ -69,10 +69,10 @@ interface CustomerDashboardProps {
 }
 
 const ORDER_STATUS_LABELS: Record<number, string> = {
-  1: 'Order Confirmed',
-  2: 'Preparing Remedies',
-  3: 'Out for Delivery',
-  4: 'Delivered',
+  0: 'Order Confirmed',
+  1: 'Herbal Lab Packed',
+  2: 'In Transit',
+  3: 'Delivered',
 };
 
 export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
@@ -330,9 +330,12 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
     }
   };
 
+  const [addressFeedback, setAddressFeedback] = useState<string | null>(null);
+
   const handleAddAddress = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!session?.token) return;
+    setAddressFeedback(null);
     const resp = await fetch('/api/customer/addresses', {
       method: 'POST',
       headers: {
@@ -353,16 +356,43 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
         isDefault: false,
       });
       loadDashboard();
+    } else {
+      const errData = await resp.json().catch(() => ({}));
+      setAddressFeedback(errData.error || 'Could not save address.');
+    }
+  };
+
+  const handleSetDefaultAddress = async (id: number) => {
+    if (!session?.token) return;
+    setAddressFeedback(null);
+    const resp = await fetch(`/api/customer/addresses/${id}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.token}`,
+      },
+      body: JSON.stringify({ isDefault: true }),
+    });
+    if (resp.ok) {
+      loadDashboard();
+    } else {
+      const errData = await resp.json().catch(() => ({}));
+      setAddressFeedback(errData.error || 'Could not update default address.');
     }
   };
 
   const handleDeleteAddress = async (id: number) => {
     if (!session?.token) return;
-    await fetch(`/api/customer/addresses/${id}`, {
+    setAddressFeedback(null);
+    const resp = await fetch(`/api/customer/addresses/${id}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${session.token}` },
     });
-    loadDashboard();
+    if (resp.ok) {
+      loadDashboard();
+    } else {
+      setAddressFeedback('Could not delete address.');
+    }
   };
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -410,6 +440,21 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
         memberSince: session.memberSince,
         provider: session.provider,
       });
+
+      if (session.token) {
+        const profileResp = await fetch('/api/customer/profile', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.token}`,
+          },
+          body: JSON.stringify({ name: cleanName, phone: cleanPhone }),
+        });
+        if (!profileResp.ok) {
+          const errData = await profileResp.json().catch(() => ({}));
+          setProfileErrorMsg(errData.error || 'Could not sync profile to database.');
+        }
+      }
 
       supabase.auth
         .updateUser({
@@ -935,7 +980,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
                             {ord.trackingId}
                           </span>
                           <span className="text-xs font-bold text-[#0AA725]">
-                            {ORDER_STATUS_LABELS[ord.statusStep || 1] || 'Confirmed'}
+                            {ORDER_STATUS_LABELS[Math.min(3, Math.max(0, ord.statusStep ?? 0))] || 'Order Confirmed'}
                           </span>
                         </div>
                         <p className="text-xs text-gray-600 dark:text-gray-300 mt-1">
@@ -992,16 +1037,30 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
                             {addr.addressLine1}, {addr.city}, {addr.province}
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteAddress(addr.id)}
-                          className="rounded-lg p-1.5 text-gray-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
-                          aria-label="Delete address"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          {!addr.isDefault && (
+                            <button
+                              type="button"
+                              onClick={() => handleSetDefaultAddress(addr.id)}
+                              className="rounded-lg border border-gray-200 dark:border-[#2B4B30] px-2.5 py-1 text-[11px] font-bold text-[#024414] dark:text-[#86EFAC] hover:border-[#0AA725] cursor-pointer"
+                            >
+                              Set Default
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteAddress(addr.id)}
+                            className="rounded-lg p-1.5 text-gray-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                            aria-label="Delete address"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
                       </div>
                     ))
+                  )}
+                  {addressFeedback && (
+                    <p className="text-xs font-bold text-red-600">{addressFeedback}</p>
                   )}
                 </div>
 
@@ -1088,7 +1147,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
                   {savedProducts.map((p) => (
                     <div
                       key={p.id}
-                      className="rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#0F1F12] p-3.5 flex flex-col justify-between"
+                      className="rounded-2xl bg-white dark:bg-[#0F1F12] p-3.5 flex flex-col justify-between"
                     >
                       <button type="button" onClick={() => onQuickView(p)} className="text-left cursor-pointer">
                         <img
@@ -1136,7 +1195,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
                       key={p.id}
                       type="button"
                       onClick={() => onQuickView(p)}
-                      className="rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#0F1F12] p-3.5 text-left hover:border-[#0AA725] cursor-pointer"
+                      className="rounded-2xl bg-white dark:bg-[#0F1F12] p-3.5 text-left cursor-pointer"
                     >
                       <img
                         src={p.image}

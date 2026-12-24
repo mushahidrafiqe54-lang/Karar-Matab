@@ -22,6 +22,7 @@ import {
   ExternalLink,
   Video,
   Film,
+  RefreshCw,
 } from 'lucide-react';
 import { AdminLoginScreen } from './AdminLoginScreen';
 import { AdminOrdersTable } from './AdminOrdersTable';
@@ -106,6 +107,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [lowStockProducts, setLowStockProducts] = useState<StoreProduct[]>([]);
   const [orders, setOrders] = useState<(OrderRecord & { paymentMethod?: string })[]>([]);
   const [coupons, setCoupons] = useState<CouponRecord[]>([]);
+  const [customers, setCustomers] = useState<
+    Array<{
+      id: string;
+      name: string;
+      email: string;
+      phone: string;
+      orderCount: number;
+      totalSpent: number;
+      lastOrderAt: string;
+      createdAt: string;
+    }>
+  >([]);
+  const [customersOrdersError, setCustomersOrdersError] = useState<string | null>(null);
+  const [customersOrdersCount, setCustomersOrdersCount] = useState<number | null>(null);
+  const [refreshingCustomers, setRefreshingCustomers] = useState(false);
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
   const [emailActionNotice, setEmailActionNotice] = useState<{
     trackingId: string;
@@ -208,11 +224,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const loadAdminOverview = useCallback(async () => {
     if (!session?.token || session.role !== 'admin') return;
     try {
-      const [resp, emailResp] = await Promise.all([
+      const [resp, emailResp, custResp] = await Promise.all([
         fetch('/api/admin/overview', {
           headers: { Authorization: `Bearer ${session.token}` },
         }),
         fetch('/api/admin/email-status', {
+          headers: { Authorization: `Bearer ${session.token}` },
+        }).catch(() => null),
+        fetch('/api/admin/customers', {
           headers: { Authorization: `Bearer ${session.token}` },
         }).catch(() => null),
       ]);
@@ -232,6 +251,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         const eData = await emailResp.json().catch(() => null);
         if (eData) setEmailStatus(eData);
       }
+      if (custResp && custResp.ok) {
+        const cData = await custResp.json().catch(() => null);
+        if (cData && Array.isArray(cData.customers)) setCustomers(cData.customers);
+        setCustomersOrdersError(cData?.ordersError ? String(cData.ordersError) : null);
+        setCustomersOrdersCount(typeof cData?.ordersCount === 'number' ? cData.ordersCount : null);
+      }
     } catch {
       // ignore transient network check
     }
@@ -240,6 +265,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   useEffect(() => {
     loadAdminOverview();
   }, [loadAdminOverview]);
+
+  const handleRefreshCustomers = async () => {
+    if (refreshingCustomers) return;
+    setRefreshingCustomers(true);
+    try {
+      await loadAdminOverview();
+    } finally {
+      setRefreshingCustomers(false);
+    }
+  };
 
   const resetProdForm = () => {
     setEditingId(null);
@@ -990,6 +1025,75 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
                   </div>
                 )}
+
+                <div className="rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <h4 className="text-sm font-extrabold text-[#142314] dark:text-white">
+                      Registered Customers ({customers.length || metrics.customersCount})
+                    </h4>
+                    <div className="flex items-center gap-3">
+                      <span className="text-xs font-semibold text-gray-500">
+                        Newsletter: {metrics.newsletterCount}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleRefreshCustomers}
+                        disabled={refreshingCustomers}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] px-3 py-1.5 text-xs font-extrabold text-[#142314] dark:text-white hover:border-[#024414]/40 cursor-pointer disabled:opacity-60"
+                      >
+                        <RefreshCw className={`h-3.5 w-3.5 ${refreshingCustomers ? 'animate-spin' : ''}`} />
+                        {refreshingCustomers ? 'Refreshing...' : 'Refresh'}
+                      </button>
+                    </div>
+                  </div>
+                  {customersOrdersError && (
+                    <p className="mb-3 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                      Could not load order totals: {customersOrdersError}
+                    </p>
+                  )}
+                  {!customersOrdersError && customersOrdersCount === 0 && customers.length > 0 && (
+                    <p className="mb-3 text-xs text-gray-500">
+                      No orders have been placed in the database yet, so order counts and spend are Rs. 0.
+                    </p>
+                  )}
+                  {customers.length === 0 ? (
+                    <p className="text-xs text-gray-500">
+                      No customer records loaded yet. Ensure SUPABASE_SERVICE_ROLE_KEY is valid or customers have registered.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-gray-200 dark:border-[#1E3522] text-gray-500">
+                            <th className="py-2 pr-3 font-bold">Customer</th>
+                            <th className="py-2 pr-3 font-bold">Contact</th>
+                            <th className="py-2 pr-3 font-bold">Orders</th>
+                            <th className="py-2 pr-3 font-bold">Total Spent</th>
+                            <th className="py-2 font-bold">Joined</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-100 dark:divide-[#1E3522]">
+                          {customers.slice(0, 50).map((c) => (
+                            <tr key={c.id}>
+                              <td className="py-2 pr-3 font-bold text-[#142314] dark:text-white">
+                                {c.name}
+                              </td>
+                              <td className="py-2 pr-3 text-gray-600 dark:text-gray-300">
+                                {c.email}
+                                {c.phone ? ` · ${c.phone}` : ''}
+                              </td>
+                              <td className="py-2 pr-3 tabular-nums">{c.orderCount}</td>
+                              <td className="py-2 pr-3 font-bold text-[#024414] dark:text-[#FACC15] tabular-nums">
+                                {formatCurrency(c.totalSpent, settings.currency)}
+                              </td>
+                              <td className="py-2 text-gray-500">{c.createdAt || '—'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 

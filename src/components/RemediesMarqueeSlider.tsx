@@ -206,9 +206,16 @@ export const RemediesMarqueeSlider: React.FC<RemediesMarqueeSliderProps> = ({
                     >
                       {activeAccent.label}
                     </span>
-                    <span className="text-[11px] font-extrabold text-[#024414] dark:text-[#FACC15] tabular-nums">
-                      {formatCurrency(hovered.product.price, currency)}
-                    </span>
+                    <div className="flex items-baseline gap-1.5">
+                      {hovered.product.originalPrice && hovered.product.originalPrice > hovered.product.price && (
+                        <span className="text-[10px] text-gray-400 line-through tabular-nums">
+                          {formatCurrency(hovered.product.originalPrice, currency)}
+                        </span>
+                      )}
+                      <span className="text-[11px] font-extrabold text-[#024414] dark:text-[#FACC15] tabular-nums">
+                        {formatCurrency(hovered.product.price, currency)}
+                      </span>
+                    </div>
                   </div>
 
                   <h4 className="mt-1.5 text-[13px] font-extrabold text-[#142314] dark:text-white leading-snug line-clamp-1">
@@ -224,9 +231,11 @@ export const RemediesMarqueeSlider: React.FC<RemediesMarqueeSliderProps> = ({
                       <Star className={`h-3 w-3 ${hovered.product.reviews > 0 ? 'fill-amber-400 text-amber-400' : 'text-gray-300'}`} />
                       {hovered.product.reviews > 0
                         ? `${hovered.product.rating.toFixed(1)} (${hovered.product.reviews})`
-                        : 'New · Pure Unani'}
+                        : 'stock' in hovered.product && hovered.product.stock <= 0
+                        ? 'Out of Stock'
+                        : 'In Stock · Pure Unani'}
                     </span>
-                    <span className="font-bold text-[#0AA725]">Click to view →</span>
+                    <span className="font-bold text-[#0AA725]">Shop now →</span>
                   </div>
                 </div>
               </div>

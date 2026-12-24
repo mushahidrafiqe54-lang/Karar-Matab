@@ -72,7 +72,6 @@ import {
 import { TRANSLATIONS, formatCurrency } from './i18n/translations';
 import {
   EASE_OUT_EXPO,
-  ScrollProgressBar,
   PageLoaderOverlay,
   SectionReveal,
   SectionHeadingAnimated,
@@ -283,7 +282,7 @@ export default function App() {
   const hologramTimerRef = useRef<number | null>(null);
   const speechRecognitionRef = useRef<{ stop: () => void } | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
-  const [cartInitialView, setCartInitialView] = useState<'bag' | 'checkout'>('bag');
+  const [cartInitialView, setCartInitialView] = useState<'bag' | 'saved' | 'orders' | 'checkout'>('bag');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileCategoriesOpen, setMobileCategoriesOpen] = useState(false);
 
@@ -319,8 +318,30 @@ export default function App() {
 
   const [cart, setCart] = useState<CartEntry[]>([]);
   const [appliedPromo, setAppliedPromo] = useState<string | null>(null);
-  const [savedProducts, setSavedProducts] = useState<(ProductItem | StoreProduct)[]>([]);
-  const [recentlyViewedIds, setRecentlyViewedIds] = useState<string[]>([]);
+  const [savedProducts, setSavedProducts] = useState<(ProductItem | StoreProduct)[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('km_saved_products_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return [];
+  });
+  const [recentlyViewedIds, setRecentlyViewedIds] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('km_recent_viewed_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return [];
+  });
   const [trackOpen, setTrackOpen] = useState(false);
   const [trackTargetId, setTrackTargetId] = useState<string | null>(null);
   const openTrackModal = (trackingId?: string) => {
@@ -332,7 +353,18 @@ export default function App() {
   const [openedCategoryId, setOpenedCategoryId] = useState<string | null>(null);
   const [categoriesMenuOpen, setCategoriesMenuOpen] = useState(false);
   const categoriesNavRef = useRef<HTMLElement | null>(null);
-  const [notifiedIds, setNotifiedIds] = useState<string[]>([]);
+  const [notifiedIds, setNotifiedIds] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('km_notified_ids_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return [];
+  });
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [newsletterSaved, setNewsletterSaved] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -738,7 +770,15 @@ export default function App() {
 
   const openQuickView = (prod: ProductItem | StoreProduct) => {
     setQuickViewProduct(prod);
-    setRecentlyViewedIds((prev) => [prod.id, ...prev.filter((id) => id !== prod.id)].slice(0, 8));
+    setRecentlyViewedIds((prev) => {
+      const next = [prod.id, ...prev.filter((id) => id !== prod.id)].slice(0, 8);
+      try {
+        window.localStorage.setItem('km_recent_viewed_v1', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
     triggerVoiceGreeting(prod.title, prod.title);
   };
 
@@ -778,12 +818,14 @@ export default function App() {
   const toggleSaveProduct = (product: ProductItem | StoreProduct) => {
     setSavedProducts((prev) => {
       const exists = prev.some((p) => p.id === product.id);
-      if (exists) {
-        showToast(`Removed "${product.title}" from Saved`);
-        return prev.filter((p) => p.id !== product.id);
+      const next = exists ? prev.filter((p) => p.id !== product.id) : [product, ...prev];
+      showToast(exists ? `Removed "${product.title}" from Saved` : `Saved "${product.title}" for later`);
+      try {
+        window.localStorage.setItem('km_saved_products_v1', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
       }
-      showToast(`Saved "${product.title}" for later`);
-      return [product, ...prev];
+      return next;
     });
     if (session?.token) {
       fetch(`/api/customer/wishlist/${encodeURIComponent(product.id)}`, {
@@ -806,9 +848,15 @@ export default function App() {
       description: 'Pure Unani formulation prepared with authentic botanicals.',
       ingredients: 'Natural Unani Herbs',
     };
-    setSavedProducts((prev) =>
-      prev.some((p) => p.id === productObj.id) ? prev : [productObj, ...prev]
-    );
+    setSavedProducts((prev) => {
+      const next = prev.some((p) => p.id === productObj.id) ? prev : [productObj, ...prev];
+      try {
+        window.localStorage.setItem('km_saved_products_v1', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
     setCart((prev) => prev.filter((c) => c.id !== entry.id));
     showToast(`Moved "${entry.title}" to Saved`);
   };
@@ -1164,21 +1212,17 @@ export default function App() {
 
   const handleSignInAuthenticatedWithSplash = (user: UserSession, welcomeLabel?: string) => {
     clearSignInSplashTimer();
+    setSignInSplashOpen(false);
     const enrichedUser = applySavedMemberProfile(user);
     setSession(enrichedUser);
-    setSignInSplashOpen(true);
-    signInSplashTimerRef.current = window.setTimeout(() => {
-      signInSplashTimerRef.current = null;
-      setSignInSplashOpen(false);
-      triggerVoiceGreeting();
-      showAuthConnectedToast(enrichedUser);
-      if (welcomeLabel) {
-        showToast(welcomeLabel);
-      }
-      if (enrichedUser.role !== 'admin') {
-        navigate({ type: 'account' });
-      }
-    }, 1800);
+    triggerVoiceGreeting();
+    showAuthConnectedToast(enrichedUser);
+    if (welcomeLabel) {
+      showToast(welcomeLabel);
+    }
+    if (enrichedUser.role !== 'admin') {
+      navigate({ type: 'account' });
+    }
   };
 
   const handleLogout = async () => {
@@ -1297,7 +1341,6 @@ export default function App() {
         theme === 'dark' ? 'dark' : ''
       }`}
     >
-      <ScrollProgressBar />
       <PageLoaderOverlay visible={pageLoading} onSkip={() => setPageLoading(false)} />
 
       {/* Fallback Circular Theme Wipe Overlay (browsers without View Transitions API) */}
@@ -1864,11 +1907,34 @@ export default function App() {
             </motion.button>
 
             <motion.button
+              type="button"
+              whileHover={{ scale: 1.07 }}
+              whileTap={{ scale: 0.94 }}
+              onClick={() => {
+                setCartInitialView('saved');
+                setCartOpen(true);
+              }}
+              title="Saved Wishlist"
+              aria-label="Open saved wishlist"
+              className="hidden sm:inline-flex relative items-center justify-center rounded-md border border-gray-200 dark:border-emerald-800 p-1.5 text-[#142314] dark:text-[#86EFAC] hover:border-[#0AA725] transition-colors cursor-pointer shrink-0"
+            >
+              <Bookmark className={`h-4 w-4 ${savedProducts.length > 0 ? 'fill-[#0AA725] text-[#0AA725]' : ''}`} />
+              {savedProducts.length > 0 && (
+                <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#023F12] px-1 text-[9.5px] font-extrabold text-[#FACC15] ring-2 ring-white dark:ring-[#081A0D] tabular-nums">
+                  {savedProducts.length}
+                </span>
+              )}
+            </motion.button>
+
+            <motion.button
               ref={headerCartBtnRef}
               type="button"
               whileHover={{ scale: 1.07 }}
               whileTap={{ scale: 0.94 }}
-              onClick={() => setCartOpen(true)}
+              onClick={() => {
+                setCartInitialView('bag');
+                setCartOpen(true);
+              }}
               className="relative p-0.5 text-[#142314] dark:text-white hover:text-[#023F12] transition-colors cursor-pointer shrink-0"
               aria-label="Open shopping cart"
             >
@@ -1888,17 +1954,6 @@ export default function App() {
               >
                 {cartCount}
               </motion.span>
-            </motion.button>
-
-            <motion.button
-              type="button"
-              whileHover={{ y: -1.5, scale: 1.02 }}
-              whileTap={{ scale: 0.97 }}
-              onClick={() => openTrackModal()}
-              className="btn-sheen rounded-md bg-[#0AA725] px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-[13px] font-bold text-white shadow-sm hover:bg-[#098e20] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <span className="sm:hidden">Track</span>
-              <span className="hidden sm:inline">{t.trackPackage}</span>
             </motion.button>
           </div>
         </div>
@@ -2004,6 +2059,7 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         setMobileMenuOpen(false);
+                        setCartInitialView('bag');
                         setCartOpen(true);
                       }}
                       className="flex items-center justify-center gap-1.5 rounded-xl border border-gray-200 dark:border-emerald-800 bg-white dark:bg-[#0D2112] px-3 py-2 text-xs font-bold text-[#142314] dark:text-emerald-100 hover:border-[#0AA725] transition-colors cursor-pointer"
@@ -2012,6 +2068,19 @@ export default function App() {
                       <span className="tabular-nums">Bag ({cartCount})</span>
                     </button>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setCartInitialView('saved');
+                      setCartOpen(true);
+                    }}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-gray-200 dark:border-emerald-800 bg-white dark:bg-[#0D2112] px-3 py-2 text-xs font-bold text-[#142314] dark:text-emerald-100 hover:border-[#0AA725] transition-colors cursor-pointer"
+                  >
+                    <Bookmark className={`h-3.5 w-3.5 ${savedProducts.length > 0 ? 'fill-[#0AA725] text-[#0AA725]' : 'text-[#0AA725]'}`} />
+                    <span className="tabular-nums">Saved Wishlist ({savedProducts.length})</span>
+                  </button>
 
                   <PWAInstallButton className="w-full justify-center py-2" />
                 </div>
@@ -2587,9 +2656,11 @@ export default function App() {
             route={route}
             products={products}
             settings={settings}
+            savedIds={savedProducts.map((p) => p.id)}
             onNavigate={navigate}
             onAddToCart={addToCart}
             onQuickView={(prod) => openQuickView(prod)}
+            onToggleSave={toggleSaveProduct}
           />
         </motion.div>
       ) : (
@@ -2952,49 +3023,81 @@ export default function App() {
             </div>
 
             <StaggerGrid className="grid grid-cols-2 gap-3 sm:grid-cols-4" stagger={0.055}>
-              {flashSaleItems.map((item) => (
-                <StaggerItem key={`flash-${item.id}`}>
-                  <motion.div
-                    whileHover={{ y: -4 }}
-                    transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
-                    className="group flex h-full flex-col justify-between rounded-xl bg-white dark:bg-[#0D2112] p-3 text-[#142314] dark:text-white shadow-sm hover:shadow-lg transition-shadow duration-200"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => openQuickView(item)}
-                      className="text-left"
+              {flashSaleItems.map((item) => {
+                const isSaved = savedProducts.some((s) => s.id === item.id);
+                const outOfStock = 'stock' in item && item.stock <= 0;
+                return (
+                  <StaggerItem key={`flash-${item.id}`}>
+                    <motion.div
+                      className="relative flex h-full flex-col justify-between rounded-xl bg-white dark:bg-[#0D2112] p-3 text-[#142314] dark:text-white"
                     >
-                      <div className="flex h-24 items-center justify-center rounded-lg bg-white p-1.5 overflow-hidden">
-                        <img
-                          src={item.image}
-                          alt={item.title}
-                          referrerPolicy="no-referrer"
-                          className="max-h-full w-full object-contain group-hover:scale-[1.07] transition-transform duration-300"
-                        />
-                      </div>
-                      <p className="mt-2 line-clamp-1 text-xs font-extrabold">{item.title}</p>
-                      <div className="mt-1 flex items-baseline gap-1.5">
-                        <span className="text-sm font-extrabold text-[#024414] dark:text-[#FACC15] tabular-nums">
-                          {formatCurrency(item.price, settings.currency)}
-                        </span>
-                        {item.originalPrice && (
-                          <span className="text-[11px] text-gray-400 line-through tabular-nums">
-                            {formatCurrency(item.originalPrice, settings.currency)}
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.88 }}
+                        onClick={() => toggleSaveProduct(item)}
+                        aria-label="Toggle wishlist"
+                        className={`absolute right-2.5 top-2.5 z-10 rounded-full p-1.5 transition-colors cursor-pointer ${
+                          isSaved ? 'bg-[#EFF9EE] text-[#024414]' : 'bg-gray-100/90 text-gray-500 hover:text-[#024414]'
+                        }`}
+                      >
+                        <Bookmark className={`h-3.5 w-3.5 ${isSaved ? 'fill-current' : ''}`} />
+                      </motion.button>
+                      <button
+                        type="button"
+                        onClick={() => openQuickView(item)}
+                        className="text-left"
+                      >
+                        <div className="flex h-24 items-center justify-center rounded-lg bg-white p-1.5 overflow-hidden">
+                          <img
+                            src={item.image}
+                            alt={item.title}
+                            referrerPolicy="no-referrer"
+                            className="max-h-full w-full object-contain"
+                          />
+                        </div>
+                        <p className="mt-2 line-clamp-1 text-xs font-extrabold">{item.title}</p>
+                        <div className="mt-1 flex items-baseline gap-1.5">
+                          <span className="text-sm font-extrabold text-[#024414] dark:text-[#FACC15] tabular-nums">
+                            {formatCurrency(item.price, settings.currency)}
                           </span>
-                        )}
-                      </div>
-                    </button>
-                    <motion.button
-                      type="button"
-                      whileTap={{ scale: 0.96 }}
-                      onClick={() => addToCart(item, true)}
-                      className="btn-sheen mt-2.5 w-full rounded-md bg-[#FCE014] py-1.5 text-xs font-extrabold text-[#142314] hover:bg-[#efd310] transition-colors"
-                    >
-                      {t.buyNow}
-                    </motion.button>
-                  </motion.div>
-                </StaggerItem>
-              ))}
+                          {item.originalPrice && item.originalPrice > item.price && (
+                            <span className="text-[11px] text-gray-400 line-through tabular-nums">
+                              {formatCurrency(item.originalPrice, settings.currency)}
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                      {outOfStock ? (
+                        <button
+                          type="button"
+                          disabled
+                          className="mt-2.5 w-full rounded-md bg-gray-200 py-1.5 text-xs font-bold text-gray-500 cursor-not-allowed"
+                        >
+                          Out of Stock
+                        </button>
+                      ) : (
+                        <div className="mt-2.5 flex gap-1.5">
+                          <AddToBagMorphButton
+                            label={t.addToCart}
+                            productImage={item.image}
+                            productTitle={item.title}
+                            onAdd={() => addToCart(item, false)}
+                            className="btn-sheen flex-1 rounded-md bg-[#033F12] py-1.5 text-[11px] font-bold text-white hover:bg-[#055819] transition-colors cursor-pointer"
+                          />
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.96 }}
+                            onClick={() => addToCart(item, true)}
+                            className="btn-sheen rounded-md bg-[#FCE014] px-2.5 py-1.5 text-[11px] font-extrabold text-[#142314] hover:bg-[#efd310] transition-colors cursor-pointer"
+                          >
+                            {t.buyNow}
+                          </motion.button>
+                        </div>
+                      )}
+                    </motion.div>
+                  </StaggerItem>
+                );
+              })}
             </StaggerGrid>
           </SectionReveal>
         </section>
@@ -3019,43 +3122,87 @@ export default function App() {
                     Save Big | Get 2 for 3,999!
                   </span>
                 </div>
-                <div className="grid grid-cols-3 gap-2.5">
-                  {liveBundles.map((item) => (
-                    <motion.div
-                      key={item.id}
-                      whileHover={{ y: -3 }}
-                      transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
-                      onClick={() => openQuickView(item)}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') openQuickView(item);
-                      }}
-                      className="group cursor-pointer rounded-lg border border-gray-200 dark:border-emerald-800 bg-white dark:bg-[#06140A] p-1.5 hover:border-[#0AA725] hover:shadow-md transition-all duration-200"
-                    >
-                      <div className="flex h-[68px] items-center justify-center overflow-hidden rounded bg-white">
-                        <img
-                          src={item.image}
-                          alt={item.title}
-                          referrerPolicy="no-referrer"
-                          className="max-h-full w-full object-contain transition-transform duration-300 group-hover:scale-[1.06]"
-                        />
-                      </div>
-                      <div className="mt-1.5 flex items-center gap-1">
-                        <div className="flex text-[#F5B400]">
-                          {Array.from({ length: 5 }).map((_, i) => (
-                            <Star key={i} className="h-2.5 w-2.5 fill-current" />
-                          ))}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {liveBundles.map((item) => {
+                    const isSaved = savedProducts.some((s) => s.id === item.id);
+                    return (
+                      <motion.div
+                        key={item.id}
+                        className="relative flex flex-col justify-between rounded-lg bg-white dark:bg-[#06140A] p-2"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => toggleSaveProduct(item)}
+                          aria-label="Toggle wishlist"
+                          className={`absolute right-2 top-2 z-10 rounded-full p-1 transition-colors cursor-pointer ${
+                            isSaved ? 'bg-[#EFF9EE] text-[#024414]' : 'bg-white/90 text-gray-400 hover:text-[#024414]'
+                          }`}
+                        >
+                          <Bookmark className={`h-3 w-3 ${isSaved ? 'fill-current' : ''}`} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openQuickView(item)}
+                          className="text-left cursor-pointer"
+                        >
+                          <div className="flex h-[68px] items-center justify-center overflow-hidden rounded bg-white">
+                            <img
+                              src={item.image}
+                              alt={item.title}
+                              referrerPolicy="no-referrer"
+                              className="max-h-full w-full object-contain"
+                            />
+                          </div>
+                          <p className="mt-1.5 line-clamp-1 text-[11px] font-bold text-[#142314] dark:text-white">
+                            {item.title}
+                          </p>
+                          <div className="mt-0.5 flex items-center gap-1">
+                            <div className="flex text-[#F5B400]">
+                              {Array.from({ length: 5 }).map((_, i) => (
+                                <Star
+                                  key={i}
+                                  className={`h-2.5 w-2.5 ${
+                                    item.reviews > 0 && i < Math.round(item.rating)
+                                      ? 'fill-current'
+                                      : 'text-gray-300 dark:text-emerald-800'
+                                  }`}
+                                />
+                              ))}
+                            </div>
+                            <span className="text-[10px] font-semibold text-gray-500 dark:text-emerald-200/70 tabular-nums">
+                              {item.reviews > 0 ? item.rating.toFixed(1) : 'New'}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-baseline gap-1">
+                            <span className="text-[12px] font-extrabold text-[#142314] dark:text-[#FACC15] tabular-nums">
+                              {formatCurrency(item.price, settings.currency)}
+                            </span>
+                            {item.originalPrice && item.originalPrice > item.price && (
+                              <span className="text-[10px] text-gray-400 line-through tabular-nums">
+                                {formatCurrency(item.originalPrice, settings.currency)}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                        <div className="mt-2 flex gap-1">
+                          <AddToBagMorphButton
+                            label="+ Add"
+                            productImage={item.image}
+                            productTitle={item.title}
+                            onAdd={() => addToCart(item, false)}
+                            className="flex-1 rounded bg-[#033F12] py-1 text-[10.5px] font-bold text-white hover:bg-[#055819] cursor-pointer"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => addToCart(item, true)}
+                            className="rounded bg-[#FCE014] px-2 py-1 text-[10.5px] font-extrabold text-[#142314] hover:bg-[#efd310] cursor-pointer"
+                          >
+                            Buy
+                          </button>
                         </div>
-                        <span className="text-[10px] font-semibold text-gray-600 dark:text-emerald-200/70 tabular-nums">
-                          PKR 1.
-                        </span>
-                      </div>
-                      <p className="mt-0.5 text-[12px] font-extrabold text-[#142314] dark:text-[#FACC15] tabular-nums">
-                        {formatCurrency(item.price, settings.currency)}
-                      </p>
-                    </motion.div>
-                  ))}
+                      </motion.div>
+                    );
+                  })}
                 </div>
               </SectionReveal>
 
@@ -3067,40 +3214,70 @@ export default function App() {
                     Up to 50% OFF
                   </span>
                 </div>
-                <div className="grid grid-cols-3 gap-2.5">
-                  {liveSuperDeals.map((item) => (
-                    <motion.div
-                      key={item.id}
-                      whileHover={{ y: -3 }}
-                      transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
-                      onClick={() => openQuickView(item)}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') openQuickView(item);
-                      }}
-                      className="group cursor-pointer rounded-lg border border-gray-200 dark:border-emerald-800 bg-white dark:bg-[#06140A] p-1.5 hover:border-[#0AA725] hover:shadow-md transition-all duration-200"
-                    >
-                      <div className="flex h-[74px] items-center justify-center overflow-hidden rounded bg-white">
-                        <img
-                          src={item.image}
-                          alt={item.title}
-                          referrerPolicy="no-referrer"
-                          className="max-h-full w-full object-contain transition-transform duration-300 group-hover:scale-[1.06]"
-                        />
-                      </div>
-                      <div className="mt-2 flex flex-wrap items-baseline gap-1">
-                        <span className="text-[12px] font-extrabold text-[#142314] dark:text-[#FACC15] tabular-nums">
-                          {formatCurrency(item.price, settings.currency)}
-                        </span>
-                        {item.originalPrice && (
-                          <span className="text-[10px] text-gray-500 line-through tabular-nums">
-                            {formatCurrency(item.originalPrice, settings.currency)}
-                          </span>
-                        )}
-                      </div>
-                    </motion.div>
-                  ))}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {liveSuperDeals.map((item) => {
+                    const isSaved = savedProducts.some((s) => s.id === item.id);
+                    return (
+                      <motion.div
+                        key={item.id}
+                        className="relative flex flex-col justify-between rounded-lg bg-white dark:bg-[#06140A] p-2"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => toggleSaveProduct(item)}
+                          aria-label="Toggle wishlist"
+                          className={`absolute right-2 top-2 z-10 rounded-full p-1 transition-colors cursor-pointer ${
+                            isSaved ? 'bg-[#EFF9EE] text-[#024414]' : 'bg-white/90 text-gray-400 hover:text-[#024414]'
+                          }`}
+                        >
+                          <Bookmark className={`h-3 w-3 ${isSaved ? 'fill-current' : ''}`} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openQuickView(item)}
+                          className="text-left cursor-pointer"
+                        >
+                          <div className="flex h-[74px] items-center justify-center overflow-hidden rounded bg-white">
+                            <img
+                              src={item.image}
+                              alt={item.title}
+                              referrerPolicy="no-referrer"
+                              className="max-h-full w-full object-contain"
+                            />
+                          </div>
+                          <p className="mt-1.5 line-clamp-1 text-[11px] font-bold text-[#142314] dark:text-white">
+                            {item.title}
+                          </p>
+                          <div className="mt-0.5 flex flex-wrap items-baseline gap-1">
+                            <span className="text-[12px] font-extrabold text-[#142314] dark:text-[#FACC15] tabular-nums">
+                              {formatCurrency(item.price, settings.currency)}
+                            </span>
+                            {item.originalPrice && item.originalPrice > item.price && (
+                              <span className="text-[10px] text-gray-500 line-through tabular-nums">
+                                {formatCurrency(item.originalPrice, settings.currency)}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                        <div className="mt-2 flex gap-1">
+                          <AddToBagMorphButton
+                            label="+ Add"
+                            productImage={item.image}
+                            productTitle={item.title}
+                            onAdd={() => addToCart(item, false)}
+                            className="flex-1 rounded bg-[#033F12] py-1 text-[10.5px] font-bold text-white hover:bg-[#055819] cursor-pointer"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => addToCart(item, true)}
+                            className="rounded bg-[#FCE014] px-2 py-1 text-[10.5px] font-extrabold text-[#142314] hover:bg-[#efd310] cursor-pointer"
+                          >
+                            Buy
+                          </button>
+                        </div>
+                      </motion.div>
+                    );
+                  })}
                 </div>
               </SectionReveal>
             </div>
@@ -3162,6 +3339,7 @@ export default function App() {
             >
               {curatedItems.map((prod) => {
                 const isSaved = savedProducts.some((s) => s.id === prod.id);
+                const outOfStock = prod.stock <= 0;
                 return (
                   <motion.div
                     key={`curated-${curatedTab}-${prod.id}`}
@@ -3174,17 +3352,28 @@ export default function App() {
                         transition: { duration: 0.36, ease: EASE_OUT_EXPO },
                       },
                     }}
-                    whileHover={{ y: -4 }}
                     transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
-                    className="group relative flex flex-col justify-between rounded-xl border border-gray-200 dark:border-emerald-900 bg-white dark:bg-[#0D2112] p-3 shadow-xs hover:border-[#0AA725] hover:shadow-md transition-all duration-200"
+                    className="relative flex flex-col justify-between rounded-xl bg-white dark:bg-[#0D2112] p-3"
                   >
+                    <div className="absolute left-2.5 top-2.5 z-10 flex flex-col gap-1">
+                      {outOfStock ? (
+                        <span className="rounded-full bg-red-100 px-2 py-0.5 text-[9.5px] font-extrabold text-red-700">
+                          Out of Stock
+                        </span>
+                      ) : (
+                        prod.stock <= prod.lowStockThreshold && (
+                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[9.5px] font-extrabold text-amber-800">
+                            Low Stock
+                          </span>
+                        )
+                      )}
+                    </div>
                     <motion.button
                       type="button"
-                      whileHover={{ scale: 1.12 }}
                       whileTap={{ scale: 0.88 }}
                       onClick={() => toggleSaveProduct(prod)}
                       aria-label="Toggle wishlist"
-                      className={`absolute right-2.5 top-2.5 z-10 rounded-full p-1.5 transition-colors ${
+                      className={`absolute right-2.5 top-2.5 z-10 rounded-full p-1.5 transition-colors cursor-pointer ${
                         isSaved ? 'bg-[#EFF9EE] text-[#024414]' : 'bg-gray-100/90 text-gray-500 hover:text-[#024414]'
                       }`}
                     >
@@ -3200,47 +3389,74 @@ export default function App() {
                           src={prod.image}
                           alt={prod.title}
                           referrerPolicy="no-referrer"
-                          className="max-h-full w-full object-contain group-hover:scale-[1.06] transition-transform duration-300"
+                          className="max-h-full w-full object-contain"
                         />
                       </button>
                       <button
                         type="button"
                         onClick={() => openQuickView(prod)}
-                        className="mt-2 line-clamp-1 text-left text-xs font-extrabold text-[#142314] dark:text-white hover:text-[#0AA725] transition-colors"
+                        className="mt-2 line-clamp-1 text-left text-xs font-extrabold text-[#142314] dark:text-white"
                       >
                         {prod.title}
                       </button>
                       <p className="mt-0.5 text-[11px] text-gray-500 dark:text-emerald-200/70">
                         {prod.brand}
                       </p>
+                      <div className="mt-1 flex items-center gap-1">
+                        <div className="flex">
+                          {Array.from({ length: 5 }).map((_, i) => (
+                            <Star
+                              key={i}
+                              className={`h-2.5 w-2.5 ${
+                                prod.reviews > 0 && i < Math.round(prod.rating)
+                                  ? 'fill-current text-[#F5B400]'
+                                  : 'text-gray-300 dark:text-emerald-800'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                        <span className="text-[10px] font-semibold text-gray-500 tabular-nums">
+                          {prod.reviews > 0 ? `${prod.rating.toFixed(1)} (${prod.reviews})` : 'New'}
+                        </span>
+                      </div>
                       <div className="mt-1.5 flex items-baseline gap-1.5">
                         <span className="text-sm font-extrabold text-[#024414] dark:text-[#FACC15] tabular-nums">
                           {formatCurrency(prod.price, settings.currency)}
                         </span>
-                        {prod.originalPrice && (
+                        {prod.originalPrice && prod.originalPrice > prod.price && (
                           <span className="text-[11px] text-gray-400 line-through tabular-nums">
                             {formatCurrency(prod.originalPrice, settings.currency)}
                           </span>
                         )}
                       </div>
                     </div>
-                    <div className="mt-2.5 flex gap-1.5">
-                      <AddToBagMorphButton
-                        label={t.addToCart}
-                        productImage={prod.image}
-                        productTitle={prod.title}
-                        onAdd={() => addToCart(prod, false)}
-                        className="btn-sheen flex-1 rounded-md bg-[#033F12] py-1.5 text-[11px] font-bold text-white hover:bg-[#055819] transition-colors cursor-pointer"
-                      />
-                      <motion.button
+                    {outOfStock ? (
+                      <button
                         type="button"
-                        whileTap={{ scale: 0.96 }}
-                        onClick={() => addToCart(prod, true)}
-                        className="btn-sheen rounded-md bg-[#FCE014] px-2.5 py-1.5 text-[11px] font-extrabold text-[#142314] hover:bg-[#efd310] transition-colors"
+                        disabled
+                        className="mt-2.5 w-full rounded-md bg-gray-200 py-1.5 text-[11px] font-bold text-gray-500 cursor-not-allowed"
                       >
-                        {t.buyNow}
-                      </motion.button>
-                    </div>
+                        Out of Stock
+                      </button>
+                    ) : (
+                      <div className="mt-2.5 flex gap-1.5">
+                        <AddToBagMorphButton
+                          label={t.addToCart}
+                          productImage={prod.image}
+                          productTitle={prod.title}
+                          onAdd={() => addToCart(prod, false)}
+                          className="btn-sheen flex-1 rounded-md bg-[#033F12] py-1.5 text-[11px] font-bold text-white hover:bg-[#055819] transition-colors cursor-pointer"
+                        />
+                        <motion.button
+                          type="button"
+                          whileTap={{ scale: 0.96 }}
+                          onClick={() => addToCart(prod, true)}
+                          className="btn-sheen rounded-md bg-[#FCE014] px-2.5 py-1.5 text-[11px] font-extrabold text-[#142314] hover:bg-[#efd310] transition-colors cursor-pointer"
+                        >
+                          {t.buyNow}
+                        </motion.button>
+                      </div>
+                    )}
                   </motion.div>
                 );
               })}
@@ -3263,9 +3479,7 @@ export default function App() {
               {CUSTOM_BASKETS.map((basket) => (
                 <StaggerItem key={basket.id}>
                   <motion.div
-                    whileHover={{ y: -4 }}
-                    transition={{ duration: 0.25, ease: EASE_OUT_EXPO }}
-                    className="group flex flex-col items-center rounded-xl border border-[#E2D9AF] dark:border-emerald-800 bg-[#FDF5D5] dark:bg-[#0D2112] px-4 py-2.5 text-center shadow-xs hover:shadow-md transition-shadow"
+                    className="flex flex-col items-center rounded-xl bg-[#FDF5D5] dark:bg-[#0D2112] px-4 py-2.5 text-center"
                   >
                     <button
                       type="button"
@@ -3291,7 +3505,7 @@ export default function App() {
                         src={basket.image}
                         alt={basket.title}
                         referrerPolicy="no-referrer"
-                        className="h-[70px] w-auto object-contain transition-transform duration-300 group-hover:scale-[1.06]"
+                        className="h-[70px] w-auto object-contain"
                       />
                     </button>
                     <h3 className="mt-1.5 text-[12px] font-bold text-[#142314] dark:text-white">
@@ -3434,25 +3648,45 @@ export default function App() {
                 </h3>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {BUY_5_ITEMS.map((item) => (
-                    <motion.button
+                    <motion.div
                       key={item.id}
-                      type="button"
-                      whileHover={{ y: -3 }}
-                      whileTap={{ scale: 0.97 }}
-                      transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
-                      onClick={() => openQuickView(item)}
-                      className="group flex flex-col items-center rounded-lg border border-gray-200 dark:border-emerald-800 bg-white dark:bg-[#06140A] p-1.5 text-center hover:border-[#0AA725] hover:shadow-md transition-all"
+                      className="flex flex-col justify-between rounded-lg bg-white dark:bg-[#06140A] p-1.5 text-center"
                     >
-                      <img
-                        src={item.image}
-                        alt={item.title}
-                        referrerPolicy="no-referrer"
-                        className="h-[52px] w-full object-contain group-hover:scale-105 transition-transform duration-300 bg-white rounded"
-                      />
-                      <span className="mt-1.5 text-[11px] font-extrabold text-[#142314] dark:text-[#FACC15] tabular-nums">
-                        {formatCurrency(item.price, settings.currency)}
-                      </span>
-                    </motion.button>
+                      <button
+                        type="button"
+                        onClick={() => openQuickView(item)}
+                        className="flex flex-col items-center cursor-pointer"
+                      >
+                        <img
+                          src={item.image}
+                          alt={item.title}
+                          referrerPolicy="no-referrer"
+                          className="h-[52px] w-full object-contain bg-white rounded"
+                        />
+                        <span className="mt-1 line-clamp-1 text-[10px] font-bold text-gray-800 dark:text-emerald-100 leading-tight">
+                          {item.title}
+                        </span>
+                        <span className="mt-0.5 text-[11px] font-extrabold text-[#142314] dark:text-[#FACC15] tabular-nums">
+                          {formatCurrency(item.price, settings.currency)}
+                        </span>
+                      </button>
+                      <div className="mt-1.5 flex gap-1">
+                        <AddToBagMorphButton
+                          label="+ Add"
+                          productImage={item.image}
+                          productTitle={item.title}
+                          onAdd={() => addToCart(item, false)}
+                          className="flex-1 rounded bg-[#033F12] py-1 text-[9.5px] font-bold text-white hover:bg-[#055819] cursor-pointer"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => addToCart(item, true)}
+                          className="rounded bg-[#FCE014] px-1.5 py-1 text-[9.5px] font-extrabold text-[#142314] hover:bg-[#efd310] cursor-pointer"
+                        >
+                          Buy
+                        </button>
+                      </div>
+                    </motion.div>
                   ))}
                 </div>
               </SectionReveal>
@@ -3463,28 +3697,45 @@ export default function App() {
                 </h3>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {BUY_AGAIN_ITEMS.map((item) => (
-                    <motion.button
+                    <motion.div
                       key={item.id}
-                      type="button"
-                      whileHover={{ y: -3 }}
-                      whileTap={{ scale: 0.97 }}
-                      transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
-                      onClick={() => openQuickView(item)}
-                      className="group flex flex-col items-center rounded-lg border border-gray-200 dark:border-emerald-800 bg-white dark:bg-[#06140A] p-1.5 text-center hover:border-[#0AA725] hover:shadow-md transition-all"
+                      className="flex flex-col justify-between rounded-lg bg-white dark:bg-[#06140A] p-1.5 text-center"
                     >
-                      <img
-                        src={item.image}
-                        alt={item.title}
-                        referrerPolicy="no-referrer"
-                        className="h-[52px] w-full object-contain group-hover:scale-105 transition-transform duration-300 bg-white rounded"
-                      />
-                      <span className="mt-1 text-[10px] font-bold text-gray-800 dark:text-emerald-200 leading-tight">
-                        Regular Price
-                      </span>
-                      <span className="text-[10px] font-extrabold text-[#142314] dark:text-[#FACC15] tabular-nums leading-tight">
-                        {formatCurrency(item.price, settings.currency)}
-                      </span>
-                    </motion.button>
+                      <button
+                        type="button"
+                        onClick={() => openQuickView(item)}
+                        className="flex flex-col items-center cursor-pointer"
+                      >
+                        <img
+                          src={item.image}
+                          alt={item.title}
+                          referrerPolicy="no-referrer"
+                          className="h-[52px] w-full object-contain bg-white rounded"
+                        />
+                        <span className="mt-1 line-clamp-1 text-[10px] font-bold text-gray-800 dark:text-emerald-100 leading-tight">
+                          {item.title}
+                        </span>
+                        <span className="mt-0.5 text-[11px] font-extrabold text-[#142314] dark:text-[#FACC15] tabular-nums leading-tight">
+                          {formatCurrency(item.price, settings.currency)}
+                        </span>
+                      </button>
+                      <div className="mt-1.5 flex gap-1">
+                        <AddToBagMorphButton
+                          label="+ Add"
+                          productImage={item.image}
+                          productTitle={item.title}
+                          onAdd={() => addToCart(item, false)}
+                          className="flex-1 rounded bg-[#033F12] py-1 text-[9.5px] font-bold text-white hover:bg-[#055819] cursor-pointer"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => addToCart(item, true)}
+                          className="rounded bg-[#FCE014] px-1.5 py-1 text-[9.5px] font-extrabold text-[#142314] hover:bg-[#efd310] cursor-pointer"
+                        >
+                          Buy
+                        </button>
+                      </div>
+                    </motion.div>
                   ))}
                 </div>
               </SectionReveal>
@@ -3504,83 +3755,104 @@ export default function App() {
             />
 
             <StaggerGrid className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6" stagger={0.045}>
-              {liveBestsellers.map((prod) => (
-                <StaggerItem key={prod.id}>
-                  <motion.div
-                    whileHover={{ y: -4 }}
-                    transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
-                    className="group flex h-full flex-col justify-between rounded-lg border border-gray-300 dark:border-emerald-900 bg-white dark:bg-[#0D2112] p-2 shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-[#0AA725] hover:shadow-lg transition-all duration-200"
-                  >
-                    <div>
+              {liveBestsellers.map((prod) => {
+                const isSaved = savedProducts.some((s) => s.id === prod.id);
+                const outOfStock = 'stock' in prod && typeof prod.stock === 'number' && prod.stock <= 0;
+                return (
+                  <StaggerItem key={prod.id}>
+                    <motion.div
+                      className="relative flex h-full flex-col justify-between rounded-lg bg-white dark:bg-[#0D2112] p-2"
+                    >
                       <button
                         type="button"
-                        onClick={() => openQuickView(prod)}
-                        className="w-full overflow-hidden rounded bg-white"
+                        onClick={() => toggleSaveProduct(prod)}
+                        aria-label="Toggle wishlist"
+                        className={`absolute right-1.5 top-1.5 z-10 rounded-full p-1 transition-colors cursor-pointer ${
+                          isSaved ? 'bg-[#EFF9EE] text-[#024414]' : 'bg-white/90 text-gray-400 hover:text-[#024414]'
+                        }`}
                       >
-                        <img
-                          src={prod.image}
-                          alt={prod.title}
-                          referrerPolicy="no-referrer"
-                          className="h-[84px] w-full object-contain transition-transform duration-300 group-hover:scale-[1.06]"
-                        />
+                        <Bookmark className={`h-3 w-3 ${isSaved ? 'fill-current' : ''}`} />
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => openQuickView(prod)}
-                        className="mt-1.5 text-left text-[12px] font-bold leading-snug text-[#142314] dark:text-white hover:text-[#023F12] dark:hover:text-[#FACC15] transition-colors"
-                      >
-                        {prod.title}
-                      </button>
-                      <div className="mt-1 flex items-center gap-1">
-                        <div className="flex">
-                          {Array.from({ length: 5 }).map((_, i) => (
-                            <Star
-                              key={i}
-                              className={`h-2.5 w-2.5 ${
-                                prod.reviews > 0 && i < Math.round(prod.rating)
-                                  ? 'fill-current text-[#F5B400]'
-                                  : 'text-gray-300 dark:text-emerald-800'
-                              }`}
-                            />
-                          ))}
-                        </div>
-                        <span className="text-[10px] font-semibold text-gray-600 dark:text-emerald-200/75 tabular-nums">
-                          {prod.reviews > 0 ? `${prod.rating.toFixed(1)} (${prod.reviews})` : 'No reviews yet'}
-                        </span>
-                      </div>
-                      <div className="mt-1 flex items-baseline gap-1.5">
-                        <span className="text-[13px] font-extrabold text-[#142314] dark:text-[#FACC15] tabular-nums">
-                          {formatCurrency(prod.price, settings.currency)}
-                        </span>
-                        {prod.originalPrice && (
-                          <span className="text-[11px] text-gray-500 line-through tabular-nums">
-                            {formatCurrency(prod.originalPrice, settings.currency)}
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => openQuickView(prod)}
+                          className="w-full overflow-hidden rounded bg-white"
+                        >
+                          <img
+                            src={prod.image}
+                            alt={prod.title}
+                            referrerPolicy="no-referrer"
+                            className="h-[84px] w-full object-contain"
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openQuickView(prod)}
+                          className="mt-1.5 line-clamp-2 text-left text-[12px] font-bold leading-snug text-[#142314] dark:text-white"
+                        >
+                          {prod.title}
+                        </button>
+                        <div className="mt-1 flex items-center gap-1">
+                          <div className="flex">
+                            {Array.from({ length: 5 }).map((_, i) => (
+                              <Star
+                                key={i}
+                                className={`h-2.5 w-2.5 ${
+                                  prod.reviews > 0 && i < Math.round(prod.rating)
+                                    ? 'fill-current text-[#F5B400]'
+                                    : 'text-gray-300 dark:text-emerald-800'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                          <span className="text-[10px] font-semibold text-gray-600 dark:text-emerald-200/75 tabular-nums">
+                            {prod.reviews > 0 ? `${prod.rating.toFixed(1)} (${prod.reviews})` : 'New'}
                           </span>
-                        )}
+                        </div>
+                        <div className="mt-1 flex items-baseline gap-1.5">
+                          <span className="text-[13px] font-extrabold text-[#142314] dark:text-[#FACC15] tabular-nums">
+                            {formatCurrency(prod.price, settings.currency)}
+                          </span>
+                          {prod.originalPrice && prod.originalPrice > prod.price && (
+                            <span className="text-[11px] text-gray-500 line-through tabular-nums">
+                              {formatCurrency(prod.originalPrice, settings.currency)}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                    </div>
 
-                    {prod.ctaLabel === 'Buy Now' ? (
-                      <motion.button
-                        type="button"
-                        whileTap={{ scale: 0.96 }}
-                        onClick={() => addToCart(prod, true)}
-                        className="btn-sheen mt-2.5 w-full rounded bg-[#033F12] py-1.5 text-[11px] font-bold text-white hover:bg-[#055819] transition-colors"
-                      >
-                        {t.buyNow}
-                      </motion.button>
-                    ) : (
-                      <AddToBagMorphButton
-                        label={t.addToCart}
-                        productImage={prod.image}
-                        productTitle={prod.title}
-                        onAdd={() => addToCart(prod, false)}
-                        className="btn-sheen mt-2.5 w-full rounded bg-[#033F12] py-1.5 text-[11px] font-bold text-white hover:bg-[#055819] transition-colors cursor-pointer"
-                      />
-                    )}
-                  </motion.div>
-                </StaggerItem>
-              ))}
+                      {outOfStock ? (
+                        <button
+                          type="button"
+                          disabled
+                          className="mt-2.5 w-full rounded bg-gray-200 py-1.5 text-[10.5px] font-bold text-gray-500 cursor-not-allowed"
+                        >
+                          Out of Stock
+                        </button>
+                      ) : (
+                        <div className="mt-2.5 flex gap-1">
+                          <AddToBagMorphButton
+                            label="+ Add"
+                            productImage={prod.image}
+                            productTitle={prod.title}
+                            onAdd={() => addToCart(prod, false)}
+                            className="btn-sheen flex-1 rounded bg-[#033F12] py-1.5 text-[10.5px] font-bold text-white hover:bg-[#055819] transition-colors cursor-pointer"
+                          />
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.96 }}
+                            onClick={() => addToCart(prod, true)}
+                            className="btn-sheen rounded bg-[#FCE014] px-2 py-1.5 text-[10.5px] font-extrabold text-[#142314] hover:bg-[#efd310] transition-colors cursor-pointer"
+                          >
+                            Buy
+                          </motion.button>
+                        </div>
+                      )}
+                    </motion.div>
+                  </StaggerItem>
+                );
+              })}
             </StaggerGrid>
           </div>
         </section>
@@ -3664,39 +3936,84 @@ export default function App() {
             </AnimatePresence>
 
             <StaggerGrid className="grid grid-cols-2 gap-3 sm:grid-cols-4" stagger={0.055}>
-              {aiDisplayProducts.map((item) => (
-                <StaggerItem key={`ai-${item.id}`}>
-                  <motion.div
-                    whileHover={{ y: -4 }}
-                    transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
-                    className="group flex h-full flex-col justify-between rounded-xl border border-gray-200 dark:border-emerald-800 bg-white dark:bg-[#0D2112] p-3 shadow-xs hover:border-[#0AA725] hover:shadow-md transition-all duration-200"
-                  >
-                    <button type="button" onClick={() => openQuickView(item)} className="text-left">
-                      <div className="flex h-24 items-center justify-center rounded-lg bg-white p-1.5 overflow-hidden">
-                        <img
-                          src={item.image}
-                          alt={item.title}
-                          referrerPolicy="no-referrer"
-                          className="max-h-full w-full object-contain group-hover:scale-[1.06] transition-transform duration-300"
-                        />
-                      </div>
-                      <p className="mt-2 line-clamp-1 text-xs font-extrabold text-[#142314] dark:text-white group-hover:text-[#023F12] dark:group-hover:text-[#FACC15] transition-colors">
-                        {item.title}
-                      </p>
-                      <p className="mt-0.5 text-xs font-extrabold text-[#024414] dark:text-[#FACC15] tabular-nums">
-                        {formatCurrency(item.price, settings.currency)}
-                      </p>
-                    </button>
-                    <AddToBagMorphButton
-                      label={t.addToCart}
-                      productImage={item.image}
-                      productTitle={item.title}
-                      onAdd={() => addToCart(item, false)}
-                      className="btn-sheen mt-2.5 w-full rounded-md bg-[#023F12] py-1.5 text-[11px] font-bold text-white hover:bg-[#055819] transition-colors cursor-pointer"
-                    />
-                  </motion.div>
-                </StaggerItem>
-              ))}
+              {aiDisplayProducts.map((item) => {
+                const isSaved = savedProducts.some((s) => s.id === item.id);
+                const outOfStock = item.stock <= 0;
+                return (
+                  <StaggerItem key={`ai-${item.id}`}>
+                    <motion.div
+                      className="relative flex h-full flex-col justify-between rounded-xl bg-white dark:bg-[#0D2112] p-3"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleSaveProduct(item)}
+                        aria-label="Toggle wishlist"
+                        className={`absolute right-2.5 top-2.5 z-10 rounded-full p-1 transition-colors cursor-pointer ${
+                          isSaved ? 'bg-[#EFF9EE] text-[#024414]' : 'bg-gray-100/90 text-gray-400 hover:text-[#024414]'
+                        }`}
+                      >
+                        <Bookmark className={`h-3.5 w-3.5 ${isSaved ? 'fill-current' : ''}`} />
+                      </button>
+                      <button type="button" onClick={() => openQuickView(item)} className="text-left">
+                        <div className="flex h-24 items-center justify-center rounded-lg bg-white p-1.5 overflow-hidden">
+                          <img
+                            src={item.image}
+                            alt={item.title}
+                            referrerPolicy="no-referrer"
+                            className="max-h-full w-full object-contain"
+                          />
+                        </div>
+                        <p className="mt-2 line-clamp-1 text-xs font-extrabold text-[#142314] dark:text-white">
+                          {item.title}
+                        </p>
+                        <div className="mt-0.5 flex items-center gap-1">
+                          <Star className={`h-2.5 w-2.5 ${item.reviews > 0 ? 'fill-[#F5B400] text-[#F5B400]' : 'text-gray-300'}`} />
+                          <span className="text-[10px] font-semibold text-gray-500 tabular-nums">
+                            {item.reviews > 0 ? `${item.rating.toFixed(1)} (${item.reviews})` : 'Pure Unani'}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex items-baseline gap-1.5">
+                          <span className="text-xs font-extrabold text-[#024414] dark:text-[#FACC15] tabular-nums">
+                            {formatCurrency(item.price, settings.currency)}
+                          </span>
+                          {item.originalPrice && item.originalPrice > item.price && (
+                            <span className="text-[10px] text-gray-400 line-through tabular-nums">
+                              {formatCurrency(item.originalPrice, settings.currency)}
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                      {outOfStock ? (
+                        <button
+                          type="button"
+                          disabled
+                          className="mt-2.5 w-full rounded-md bg-gray-200 py-1.5 text-[11px] font-bold text-gray-500 cursor-not-allowed"
+                        >
+                          Out of Stock
+                        </button>
+                      ) : (
+                        <div className="mt-2.5 flex gap-1.5">
+                          <AddToBagMorphButton
+                            label={t.addToCart}
+                            productImage={item.image}
+                            productTitle={item.title}
+                            onAdd={() => addToCart(item, false)}
+                            className="btn-sheen flex-1 rounded-md bg-[#023F12] py-1.5 text-[11px] font-bold text-white hover:bg-[#055819] transition-colors cursor-pointer"
+                          />
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.96 }}
+                            onClick={() => addToCart(item, true)}
+                            className="btn-sheen rounded-md bg-[#FCE014] px-2.5 py-1.5 text-[11px] font-extrabold text-[#142314] hover:bg-[#efd310] transition-colors cursor-pointer"
+                          >
+                            {t.buyNow}
+                          </motion.button>
+                        </div>
+                      )}
+                    </motion.div>
+                  </StaggerItem>
+                );
+              })}
             </StaggerGrid>
           </SectionReveal>
         </section>
@@ -3787,10 +4104,24 @@ export default function App() {
             <VideoShowcaseSection
               videos={videos}
               getProductImage={(pid) => products.find((p) => p.id === pid)?.image}
+              getProductPriceLabel={(pid) => {
+                const matched = products.find((p) => p.id === pid);
+                return matched ? formatCurrency(matched.price, settings.currency) : undefined;
+              }}
               onViewProduct={(pid) => {
                 const matched = products.find((p) => p.id === pid);
                 if (matched) {
                   openQuickView(matched);
+                }
+              }}
+              onAddToCartProduct={(pid) => {
+                const matched = products.find((p) => p.id === pid);
+                if (matched) {
+                  if (matched.stock <= 0) {
+                    showToast(`"${matched.title}" is currently out of stock`);
+                  } else {
+                    addToCart(matched, false);
+                  }
                 }
               }}
             />
@@ -3815,46 +4146,65 @@ export default function App() {
                 return (
                   <StaggerItem key={item.id}>
                     <motion.div
-                      whileHover={{ y: -3 }}
-                      transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
-                      className="group flex items-center gap-3.5 rounded-xl border border-[#DFB963] dark:border-emerald-800 bg-[#ECCB79] dark:bg-[#0D2112] p-3 shadow-xs hover:shadow-md transition-shadow"
+                      className="flex items-center gap-3.5 rounded-xl bg-[#ECCB79] dark:bg-[#0D2112] p-3"
                     >
-                      <div className="flex h-[84px] w-[90px] sm:h-[96px] sm:w-[112px] shrink-0 items-center justify-center rounded-lg bg-white p-1.5 shadow-xs overflow-hidden">
+                      <div className="flex h-[84px] w-[90px] sm:h-[96px] sm:w-[112px] shrink-0 items-center justify-center rounded-lg bg-white p-1.5 overflow-hidden">
                         <img
                           src={item.image}
                           alt={item.title}
                           referrerPolicy="no-referrer"
-                          className="max-h-full w-full object-contain transition-transform duration-300 group-hover:scale-[1.06]"
+                          className="max-h-full w-full object-contain"
                         />
                       </div>
                       <div className="flex flex-1 flex-col items-start">
                         <h3 className="text-[14px] font-extrabold leading-snug text-[#142314] dark:text-white">
                           {item.title}
                         </h3>
-                        <motion.button
-                          type="button"
-                          whileTap={{ scale: 0.96 }}
-                          onClick={() => {
-                            if (!isNotified) {
-                              setNotifiedIds((prev) => [...prev, item.id]);
-                              showToast(`We'll notify you when "${item.title}" launches!`);
-                            }
-                          }}
-                          className={`btn-sheen mt-3 w-full rounded py-1.5 text-[12px] font-bold transition-colors flex items-center justify-center gap-1 ${
-                            isNotified
-                              ? 'bg-[#0AA725] text-white'
-                              : 'bg-[#013F11] text-white hover:bg-[#055819]'
-                          }`}
-                        >
-                          {isNotified ? (
-                            <>
-                              <Check className="h-3.5 w-3.5" />
-                              Notified
-                            </>
-                          ) : (
-                            'Notify Me'
-                          )}
-                        </motion.button>
+                        <div className="mt-3 flex w-full gap-1.5">
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.96 }}
+                            onClick={() => {
+                              setNotifiedIds((prev) => {
+                                const next = prev.includes(item.id)
+                                  ? prev.filter((id) => id !== item.id)
+                                  : [...prev, item.id];
+                                try {
+                                  window.localStorage.setItem('km_notified_ids_v1', JSON.stringify(next));
+                                } catch {
+                                  // ignore storage errors
+                                }
+                                showToast(
+                                  prev.includes(item.id)
+                                    ? `Removed alert for "${item.title}"`
+                                    : `We'll notify you when "${item.title}" launches!`
+                                );
+                                return next;
+                              });
+                            }}
+                            className={`btn-sheen flex-1 rounded py-1.5 text-[11px] font-bold transition-colors flex items-center justify-center gap-1 cursor-pointer ${
+                              isNotified
+                                ? 'bg-[#0AA725] text-white'
+                                : 'bg-[#013F11] text-white hover:bg-[#055819]'
+                            }`}
+                          >
+                            {isNotified ? (
+                              <>
+                                <Check className="h-3.5 w-3.5" />
+                                Notified
+                              </>
+                            ) : (
+                              'Notify Me'
+                            )}
+                          </motion.button>
+                          <button
+                            type="button"
+                            onClick={() => navigate({ type: 'shop', query: '' })}
+                            className="rounded border border-[#013F11]/30 bg-white/80 px-2.5 py-1.5 text-[11px] font-bold text-[#013F11] hover:bg-white cursor-pointer"
+                          >
+                            Shop
+                          </button>
+                        </div>
                       </div>
                     </motion.div>
                   </StaggerItem>
@@ -3892,8 +4242,9 @@ export default function App() {
                       referrerPolicy="no-referrer"
                       className="h-full w-full object-contain transition-transform duration-300 group-hover:scale-110"
                     />
-                    <div className="absolute inset-x-0 bottom-0 translate-y-full group-hover:translate-y-0 bg-[#023F12]/90 py-1 text-[10px] font-bold text-white transition-transform duration-300">
-                      View Remedy
+                    <div className="absolute inset-x-0 bottom-0 translate-y-full group-hover:translate-y-0 bg-[#023F12]/92 px-1 py-1.5 text-[10px] font-bold text-white transition-transform duration-300 text-center">
+                      <span className="block truncate">{formatCurrency(p.price, settings.currency)}</span>
+                      <span className="text-[#FACC15]">Shop Remedy →</span>
                     </div>
                   </motion.button>
                 </StaggerItem>
@@ -4335,6 +4686,25 @@ export default function App() {
           setCartOpen(false);
           navigate({ type: 'checkout' });
         }}
+        onBrowseShop={() => navigate({ type: 'shop', query: '' })}
+        onReorder={(ord) => {
+          const ordItems = Array.isArray(ord.items) ? ord.items : [];
+          ordItems.forEach((it) => {
+            addToCart(
+              {
+                id: it.id,
+                title: it.title,
+                price: it.price,
+                image: it.image,
+                packSize: it.packSize,
+                variant: it.variant,
+              },
+              false,
+              Math.max(1, Number(it.quantity) || 1)
+            );
+          });
+          showToast(`Added ${ordItems.length} item${ordItems.length === 1 ? '' : 's'} from ${ord.trackingId} back to bag`);
+        }}
       />
       <TrackPackageModal
         isOpen={trackOpen}
@@ -4495,7 +4865,10 @@ export default function App() {
       />
       <GlobalFlyToBagOverlay targetRef={headerCartBtnRef} />
       <OfflineIndicator />
-      <KararMatabLiveChat />
+      <KararMatabLiveChat
+        onOpenTrackPackage={() => openTrackModal()}
+        trackLabel={t.trackPackage}
+      />
       <SignOutFlyawayModal
         open={signOutModalOpen}
         userName={signOutUserName}

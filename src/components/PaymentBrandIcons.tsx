@@ -112,6 +112,63 @@ export const KararCodBrandIcon: React.FC<{ className?: string }> = ({ className 
   </div>
 );
 
+export const UblBankBrandIcon: React.FC<{ className?: string }> = ({ className = 'h-10 w-[86px]' }) => (
+  <svg
+    viewBox="0 0 182 96"
+    className={className}
+    role="img"
+    aria-label="UBL - where you come first"
+  >
+    <rect width="182" height="96" rx="14" fill="#007DC3" />
+    {/* Sweeping orbital swoosh arc */}
+    <path
+      d="M126 12 C86 2.5, 19 10.5, 19 37.5 C19 64.5, 76 74.5, 152 55 C83 70.5, 29 61, 29 37.5 C29 13, 86 5.5, 126 12 Z"
+      fill="#FFFFFF"
+    />
+    {/* Top-right orbital dot */}
+    <circle cx="128.5" cy="12.5" r="3.8" fill="#FFFFFF" />
+    {/* UBL geometric wordmark */}
+    <path
+      d="M44 25.5 V42.5 C44 49 48.2 51.6 54.5 51.6 H69 C75.3 51.6 79.5 49 79.5 42.5 V25.5"
+      fill="none"
+      stroke="#FFFFFF"
+      strokeWidth="5.4"
+      strokeLinecap="butt"
+    />
+    <path
+      d="M93.5 25.5 V54 M93.5 28 H113 C119 28 122 30.2 122 33.8 C122 37.2 119 39.5 113 39.5 H93.5 M93.5 39.5 H114.8 C121 39.5 124 42 124 45.8 C124 49.4 121 51.6 114.8 51.6 H93.5"
+      fill="none"
+      stroke="#FFFFFF"
+      strokeWidth="5"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M137.5 25.5 V51.6 H160.5"
+      fill="none"
+      stroke="#FFFFFF"
+      strokeWidth="5.4"
+      strokeLinecap="butt"
+      strokeLinejoin="miter"
+    />
+    {/* Tagline */}
+    <text
+      x="91"
+      y="81"
+      textAnchor="middle"
+      fill="#FFFFFF"
+      fontSize="12.5"
+      fontStyle="italic"
+      fontFamily="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif"
+      letterSpacing="0.15"
+    >
+      <tspan fontWeight="400">where </tspan>
+      <tspan fontWeight="700">you</tspan>
+      <tspan fontWeight="400"> come </tspan>
+      <tspan fontWeight="700">first</tspan>
+    </text>
+  </svg>
+);
+
 export const PaymentCardBrandBadge: React.FC<{
   method: PaymentMethodId;
   className?: string;

@@ -3209,10 +3209,28 @@ router.put('/cart/:sessionKey', async (req, res) => {
   if (!key || !CART_SESSION_KEY_REGEX.test(key)) {
     return res.status(400).json({ error: 'A high-entropy cart session token (32+ characters) is required.' });
   }
-  const items = Array.isArray(req.body?.items) ? req.body.items : [];
-  if (items.length > 50) {
+  const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+  if (rawItems.length > 50) {
     return res.status(400).json({ error: 'Shopping bag cannot contain more than 50 line items.' });
   }
+  const items = rawItems
+    .filter((it: any) => it && typeof it === 'object' && typeof it.id === 'string' && it.id.trim())
+    .map((it: any) => {
+      const sanitized: Record<string, any> = {
+        id: String(it.id).trim().slice(0, 120),
+        title: String(it.title || 'Herbal Product').trim().slice(0, 180),
+        price: Math.max(0, toFiniteNumber(it.price, 0)),
+        image: normalizeAssetPath(it.image, '/assets/extracted/best_1.png') || '/assets/extracted/best_1.png',
+        quantity: Math.min(50, Math.max(1, Math.round(toFiniteNumber(it.quantity, 1)))),
+      };
+      if (typeof it.productId === 'string' && it.productId.trim()) sanitized.productId = it.productId.trim().slice(0, 120);
+      if (typeof it.packSize === 'string' && it.packSize.trim()) sanitized.packSize = it.packSize.trim().slice(0, 80);
+      if (typeof it.variant === 'string' && it.variant.trim()) sanitized.variant = it.variant.trim().slice(0, 80);
+      if (Array.isArray(it.bundleItemIds)) {
+        sanitized.bundleItemIds = it.bundleItemIds.slice(0, 10).map((b: unknown) => String(b).trim()).filter(Boolean);
+      }
+      return sanitized;
+    });
 
   const user = resolveSessionUser(req);
   const supa = getSupabaseForRequest(user?.supaToken, key);
@@ -3233,7 +3251,7 @@ router.put('/cart/:sessionKey', async (req, res) => {
   db.prepare(
     'INSERT OR REPLACE INTO carts (session_key, items_json, updated_at) VALUES (?, ?, ?)'
   ).run(key, JSON.stringify(items), new Date().toISOString());
-  res.json({ ok: true });
+  res.json({ ok: true, count: items.length });
 });
 
 const READY_BASKET_CATALOG: Record<string, { title: string; price: number; bundleItemIds: string[] }> = {
@@ -3257,6 +3275,26 @@ const READY_BASKET_CATALOG: Record<string, { title: string; price: number; bundl
 const guestOrderIpWindow = new Map<string, number[]>();
 const guestOrderContactWindow = new Map<string, number[]>();
 const guestOrderDuplicateWindow = new Map<string, number>();
+const orderIdempotencyCache = new Map<string, { payload: Record<string, any>; createdAt: number }>();
+const ALLOWED_PAYMENT_METHODS = new Set(['cod', 'jazzcash', 'easypaisa', 'ibft', 'card']);
+const IDEMPOTENCY_KEY_REGEX = /^[A-Za-z0-9_-]{8,128}$/;
+
+function pruneOrderIdempotencyCache() {
+  const cutoff = Date.now() - 10 * 60 * 1000;
+  for (const [k, entry] of orderIdempotencyCache.entries()) {
+    if (entry.createdAt < cutoff) orderIdempotencyCache.delete(k);
+  }
+}
+
+router.get('/payments/status', (_req, res) => {
+  res.json({
+    cod: { enabled: true, mode: 'cash_on_delivery' },
+    jazzcash: { enabled: true, mode: 'manual_verification', gatewayConfigured: Boolean(process.env.JAZZCASH_MERCHANT_ID && process.env.JAZZCASH_INTEGRITY_SALT) },
+    easypaisa: { enabled: true, mode: 'manual_verification', gatewayConfigured: Boolean(process.env.EASYPAISA_STORE_ID && process.env.EASYPAISA_HASH_KEY) },
+    ibft: { enabled: true, mode: 'manual_verification' },
+    card: { enabled: true, mode: 'manual_verification', gatewayConfigured: Boolean(process.env.STRIPE_SECRET_KEY) },
+  });
+});
 
 function getClientIpKey(req: Request): string {
   const fwd = req.headers['x-forwarded-for'];
@@ -3307,22 +3345,25 @@ function checkGuestDuplicate(
   email: string,
   total: number
 ): { blocked: boolean; error?: string } {
-  if (user) return { blocked: false };
-
   const now = Date.now();
-  const sec60Ago = now - 60 * 1000;
+  const windowMs = user ? 20 * 1000 : 60 * 1000;
+  const cutoff = now - 60 * 1000;
   for (const [k, ts] of guestOrderDuplicateWindow.entries()) {
-    if (ts < sec60Ago) guestOrderDuplicateWindow.delete(k);
+    if (ts < cutoff) guestOrderDuplicateWindow.delete(k);
   }
 
-  const dupKeys = [`phone:${phoneDigits}:${Math.round(total)}`];
-  if (email) dupKeys.push(`email:${email.toLowerCase()}:${Math.round(total)}`);
+  const dupKeys = user
+    ? [`user:${user.supaId || user.id}:${Math.round(total)}`]
+    : [`phone:${phoneDigits}:${Math.round(total)}`];
+  if (!user && email) dupKeys.push(`email:${email.toLowerCase()}:${Math.round(total)}`);
   for (const dk of dupKeys) {
     const lastTs = guestOrderDuplicateWindow.get(dk);
-    if (lastTs && lastTs >= sec60Ago) {
+    if (lastTs && lastTs >= now - windowMs) {
       return {
         blocked: true,
-        error: 'Duplicate guest order detected. Please wait 60 seconds before submitting the same order again.',
+        error: user
+          ? 'This order was just submitted. Please wait 20 seconds before placing the exact same order again.'
+          : 'Duplicate guest order detected. Please wait 60 seconds before submitting the same order again.',
       };
     }
   }
@@ -3336,8 +3377,11 @@ function recordGuestOrderSuccess(
   email: string,
   total: number
 ): void {
-  if (user) return;
   const now = Date.now();
+  if (user) {
+    guestOrderDuplicateWindow.set(`user:${user.supaId || user.id}:${Math.round(total)}`, now);
+    return;
+  }
   const ipKey = getClientIpKey(req);
   guestOrderIpWindow.set(ipKey, [...(guestOrderIpWindow.get(ipKey) || []), now]);
   guestOrderContactWindow.set(`phone:${phoneDigits}`, [...(guestOrderContactWindow.get(`phone:${phoneDigits}`) || []), now]);
@@ -3418,8 +3462,26 @@ router.post('/orders', async (req, res) => {
   }
 
   const shippingMethod = body.shippingMethod === 'express' ? 'express' : 'standard';
-  const paymentMethod = typeof body.paymentMethod === 'string' ? body.paymentMethod : 'cod';
+  const rawPaymentMethod = typeof body.paymentMethod === 'string' ? body.paymentMethod.trim().toLowerCase() : 'cod';
+  if (!ALLOWED_PAYMENT_METHODS.has(rawPaymentMethod)) {
+    return res.status(400).json({ error: 'Unsupported payment method selected.' });
+  }
+  const paymentMethod = rawPaymentMethod;
+  const paymentStatus = paymentMethod === 'cod' ? 'cod_pending' : 'awaiting_verification';
   const couponCode = typeof body.couponCode === 'string' ? body.couponCode.trim().toUpperCase() : '';
+
+  pruneOrderIdempotencyCache();
+  const rawIdemKey = typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'].trim() : '';
+  const idemCacheKey =
+    rawIdemKey && IDEMPOTENCY_KEY_REGEX.test(rawIdemKey)
+      ? `${user?.supaId || user?.id || phoneDigits}:${rawIdemKey}`
+      : '';
+  if (idemCacheKey && orderIdempotencyCache.has(idemCacheKey)) {
+    return res.status(200).json({
+      ...orderIdempotencyCache.get(idemCacheKey)!.payload,
+      deduplicated: true,
+    });
+  }
 
   // Load authoritative catalog prices, settings, and active coupons
   let catalogProducts: Array<{ id: string; title: string; price: number; stock: number; sizes?: string[] }> = [];
@@ -3633,9 +3695,7 @@ router.post('/orders', async (req, res) => {
 
   const shippingFee =
     shippingMethod === 'express'
-      ? freeShipByCoupon
-        ? 0
-        : expShippingFee
+      ? expShippingFee
       : subtotal >= freeShipThreshold || freeShipByCoupon
       ? 0
       : stdShippingFee;
@@ -3821,14 +3881,16 @@ router.post('/orders', async (req, res) => {
     );
   }
 
-  res.status(201).json({
+  const responsePayload = {
     trackingId,
     customerName,
     email,
     phone,
     address: shippingAddress,
     billingAddress,
+    shippingMethod,
     paymentMethod,
+    paymentStatus,
     subtotal: finalSubtotal,
     shippingFee: finalShippingFee,
     taxAmount: finalTaxAmount,
@@ -3843,7 +3905,11 @@ router.post('/orders', async (req, res) => {
     emailId: emailResult.emailId || null,
     emailError: emailResult.error || null,
     emailDraft: emailResult.emailDraft,
-  });
+  };
+  if (idemCacheKey) {
+    orderIdempotencyCache.set(idemCacheKey, { payload: responsePayload, createdAt: Date.now() });
+  }
+  res.status(201).json(responsePayload);
 });
 
 router.get('/orders/mine', requireAuth, async (req: AuthenticatedRequest, res) => {
@@ -3864,7 +3930,14 @@ router.get('/orders/mine', requireAuth, async (req: AuthenticatedRequest, res) =
             email: String(o.email || ''),
             phone: String(o.phone),
             address: String(o.shipping_address),
+            billingAddress: String(o.billing_address || o.shipping_address),
+            shippingMethod: String(o.shipping_method || 'standard'),
             paymentMethod: String(o.payment_method || 'cod'),
+            subtotal: Number(o.subtotal ?? o.total ?? 0),
+            shippingFee: Number(o.shipping_fee ?? 0),
+            taxAmount: Number(o.tax_amount ?? 0),
+            discountAmount: Number(o.discount_amount ?? 0),
+            couponCode: String(o.coupon_code || ''),
             total: Number(o.total),
             items: Array.isArray(o.items_json) ? o.items_json : JSON.parse(o.items_json || '[]'),
             statusStep: Number(o.status_step ?? 1),
@@ -3888,7 +3961,14 @@ router.get('/orders/mine', requireAuth, async (req: AuthenticatedRequest, res) =
       email: String(o.email || ''),
       phone: o.phone,
       address: o.shipping_address,
+      billingAddress: String(o.billing_address || o.shipping_address),
+      shippingMethod: String(o.shipping_method || 'standard'),
       paymentMethod: String(o.payment_method || 'cod'),
+      subtotal: Number(o.subtotal ?? o.total ?? 0),
+      shippingFee: Number(o.shipping_fee ?? 0),
+      taxAmount: Number(o.tax_amount ?? 0),
+      discountAmount: Number(o.discount_amount ?? 0),
+      couponCode: String(o.coupon_code || ''),
       total: o.total,
       items: JSON.parse(o.items_json || '[]'),
       statusStep: o.status_step,
@@ -4477,8 +4557,17 @@ router.get('/customer/dashboard', requireAuth, async (req: AuthenticatedRequest,
         orders: (ordRes.data || []).map((o: any) => ({
           trackingId: String(o.tracking_id),
           customerName: String(o.customer_name),
+          email: String(o.email || ''),
           phone: String(o.phone),
           address: String(o.shipping_address),
+          billingAddress: String(o.billing_address || o.shipping_address),
+          shippingMethod: String(o.shipping_method || 'standard'),
+          paymentMethod: String(o.payment_method || 'cod'),
+          subtotal: Number(o.subtotal ?? o.total ?? 0),
+          shippingFee: Number(o.shipping_fee ?? 0),
+          taxAmount: Number(o.tax_amount ?? 0),
+          discountAmount: Number(o.discount_amount ?? 0),
+          couponCode: String(o.coupon_code || ''),
           total: Number(o.total),
           items: Array.isArray(o.items_json) ? o.items_json : JSON.parse(o.items_json || '[]'),
           statusStep: Number(o.status_step ?? 1),
@@ -4596,6 +4685,74 @@ router.post('/customer/addresses', requireAuth, async (req: AuthenticatedRequest
   res.status(201).json({ id: Number(info.lastInsertRowid) });
 });
 
+router.put('/customer/profile', requireAuth, async (req: AuthenticatedRequest, res) => {
+  const user = req.user!;
+  const cleanName = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 120) : '';
+  const cleanPhone = typeof req.body?.phone === 'string' ? req.body.phone.trim().slice(0, 30) : '';
+  if (!cleanName) {
+    return res.status(400).json({ error: 'Name is required.' });
+  }
+
+  const { client: supa, hasAuthContext } = await getActiveSupabaseForUser(user);
+  if (user.supaId && hasAuthContext) {
+    const { error } = await supa
+      .from('users')
+      .update({ name: cleanName, phone: cleanPhone })
+      .eq('id', user.supaId);
+    if (error) {
+      return res.status(400).json({ error: error.message });
+    }
+  }
+
+  try {
+    db.prepare('UPDATE users SET name = ?, phone = ? WHERE id = ?').run(cleanName, cleanPhone, user.id);
+  } catch {
+    // ignore local mirror miss
+  }
+
+  res.json({ ok: true, name: cleanName, phone: cleanPhone });
+});
+
+router.put('/customer/addresses/:id', requireAuth, async (req: AuthenticatedRequest, res) => {
+  const user = req.user!;
+  const addrId = Number(req.params.id);
+  if (!Number.isFinite(addrId) || addrId <= 0) {
+    return res.status(400).json({ error: 'Invalid address ID.' });
+  }
+  const b = req.body || {};
+  const { client: supa, hasAuthContext } = await getActiveSupabaseForUser(user);
+  if (user.supaId && hasAuthContext) {
+    if (b.isDefault === true) {
+      await supa.from('addresses').update({ is_default: false }).eq('user_id', user.supaId);
+    }
+    const updateFields: Record<string, any> = {};
+    if (typeof b.label === 'string' && b.label.trim()) updateFields.label = b.label.trim().slice(0, 40);
+    if (typeof b.fullName === 'string' && b.fullName.trim()) updateFields.full_name = b.fullName.trim().slice(0, 120);
+    if (typeof b.phone === 'string' && b.phone.trim()) updateFields.phone = b.phone.trim().slice(0, 30);
+    if (typeof b.email === 'string') updateFields.email = b.email.trim().slice(0, 120);
+    if (typeof b.addressLine1 === 'string' && b.addressLine1.trim()) updateFields.address_line1 = b.addressLine1.trim().slice(0, 240);
+    if (typeof b.addressLine2 === 'string') updateFields.address_line2 = b.addressLine2.trim().slice(0, 240);
+    if (typeof b.city === 'string' && b.city.trim()) updateFields.city = b.city.trim().slice(0, 80);
+    if (typeof b.province === 'string' && b.province.trim()) updateFields.province = b.province.trim().slice(0, 80);
+    if (typeof b.postalCode === 'string') updateFields.postal_code = b.postalCode.trim().slice(0, 20);
+    if (typeof b.country === 'string' && b.country.trim()) updateFields.country = b.country.trim().slice(0, 60);
+    if (typeof b.isDefault === 'boolean') updateFields.is_default = b.isDefault;
+
+    const { error } = await supa
+      .from('addresses')
+      .update(updateFields)
+      .eq('id', addrId)
+      .eq('user_id', user.supaId);
+    if (error) return res.status(400).json({ error: error.message });
+    return res.json({ ok: true, id: addrId });
+  }
+
+  if (b.isDefault === true) {
+    db.prepare('UPDATE addresses SET is_default = 0 WHERE user_id = ?').run(user.id);
+  }
+  res.json({ ok: true, id: addrId });
+});
+
 router.delete('/customer/addresses/:id', requireAuth, async (req: AuthenticatedRequest, res) => {
   const user = req.user!;
   const { client: supa, hasAuthContext } = await getActiveSupabaseForUser(user);
@@ -4640,6 +4797,126 @@ router.post('/customer/wishlist/:productId', requireAuth, async (req: Authentica
     new Date().toISOString()
   );
   res.json({ saved: true });
+});
+
+router.get('/admin/customers', requireAdmin, async (req: AuthenticatedRequest, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const { client: supa } = await getActiveSupabaseForUser(req.user);
+
+  const normEmail = (v: unknown) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
+  const normPhone = (v: unknown) => {
+    const digits = typeof v === 'string' || typeof v === 'number' ? String(v).replace(/\D/g, '') : '';
+    return digits.length >= 7 ? digits.slice(-10) : '';
+  };
+
+  const aggregateCustomers = (userRows: any[], orderRows: any[], formatDates: boolean) => {
+    const phoneOwnerCount = new Map<string, number>();
+    for (const u of userRows) {
+      const pk = normPhone(u.phone);
+      if (pk) phoneOwnerCount.set(pk, (phoneOwnerCount.get(pk) || 0) + 1);
+    }
+
+    const statsByUserId = new Map<string, { seen: Set<string>; orderCount: number; totalSpent: number; lastOrderMs: number; lastOrderRaw: string }>();
+    const byIdLookup = new Map<string, string>();
+    const byEmailLookup = new Map<string, string>();
+    const byUniquePhoneLookup = new Map<string, string>();
+
+    for (const u of userRows) {
+      const uid = String(u.id);
+      byIdLookup.set(uid, uid);
+      const em = normEmail(u.email);
+      if (em && !byEmailLookup.has(em)) byEmailLookup.set(em, uid);
+      const pk = normPhone(u.phone);
+      if (pk && phoneOwnerCount.get(pk) === 1) byUniquePhoneLookup.set(pk, uid);
+    }
+
+    for (const o of orderRows) {
+      const oid = String(o.tracking_id || o.id || '');
+      let targetUid: string | undefined;
+      if (o.user_id) {
+        targetUid = byIdLookup.get(String(o.user_id));
+      } else {
+        const oem = normEmail(o.email);
+        if (oem) {
+          targetUid = byEmailLookup.get(oem);
+        }
+        if (!targetUid && !oem) {
+          const opk = normPhone(o.phone);
+          if (opk) targetUid = byUniquePhoneLookup.get(opk);
+        }
+      }
+      if (!targetUid) continue;
+
+      let stat = statsByUserId.get(targetUid);
+      if (!stat) {
+        stat = { seen: new Set<string>(), orderCount: 0, totalSpent: 0, lastOrderMs: 0, lastOrderRaw: '' };
+        statsByUserId.set(targetUid, stat);
+      }
+      if (oid && stat.seen.has(oid)) continue;
+      if (oid) stat.seen.add(oid);
+
+      stat.orderCount += 1;
+      stat.totalSpent += Number(o.total ?? o.total_amount ?? 0) || 0;
+      const rawDate = String(o.created_at || '');
+      const ms = rawDate ? new Date(rawDate).getTime() : 0;
+      if (ms > stat.lastOrderMs || (!stat.lastOrderRaw && rawDate)) {
+        stat.lastOrderMs = Number.isFinite(ms) ? ms : 0;
+        stat.lastOrderRaw = rawDate;
+      }
+    }
+
+    return userRows.map((u: any) => {
+      const stat = statsByUserId.get(String(u.id));
+      const formatDt = (raw: string) => {
+        if (!raw) return '';
+        if (!formatDates) return raw;
+        const d = new Date(raw);
+        if (Number.isNaN(d.getTime())) return raw;
+        return d.toLocaleDateString('en-PK', { month: 'short', day: 'numeric', year: 'numeric' });
+      };
+      return {
+        id: String(u.id),
+        name: String(u.name || 'Customer'),
+        email: String(u.email || ''),
+        phone: String(u.phone || ''),
+        orderCount: stat?.orderCount ?? 0,
+        totalSpent: stat?.totalSpent ?? 0,
+        lastOrderAt: formatDt(stat?.lastOrderRaw || ''),
+        createdAt: formatDt(String(u.created_at || '')),
+      };
+    });
+  };
+
+  try {
+    const [usersRes, ordersRes] = await Promise.all([
+      supa.from('users').select('id, name, email, phone, role, created_at').eq('role', 'customer').order('created_at', { ascending: false }),
+      supa.from('orders').select('*'),
+    ]);
+
+    if (!usersRes.error && Array.isArray(usersRes.data)) {
+      if (ordersRes.error) {
+        console.warn('[Supabase admin/customers orders query error]', ordersRes.error);
+      }
+      const orderRows = !ordersRes.error && Array.isArray(ordersRes.data) ? ordersRes.data : [];
+      const customers = aggregateCustomers(usersRes.data, orderRows, true);
+      return res.json({
+        customers,
+        ordersCount: orderRows.length,
+        ordersError: ordersRes.error ? String(ordersRes.error.message || 'Unable to load orders for customer totals.') : null,
+      });
+    }
+  } catch (err) {
+    console.warn('[Supabase admin/customers fallback]', err);
+  }
+
+  const localUsers = db.prepare("SELECT id, name, email, phone, created_at FROM users WHERE role = 'customer'").all() as any[];
+  const localOrders = db.prepare('SELECT id, tracking_id, user_id, email, phone, total, created_at FROM orders').all() as any[];
+  const customers = aggregateCustomers(localUsers, localOrders, false);
+  res.json({
+    customers,
+    ordersCount: localOrders.length,
+    ordersError: null,
+  });
 });
 
 // ---------- ADMIN DASHBOARD ROUTES (ALL CHANGES SYNCED TO SUPABASE) ----------

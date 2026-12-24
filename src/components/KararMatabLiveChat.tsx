@@ -124,7 +124,10 @@ const StreamingWords: React.FC<{ text: string; delayOffset?: number }> = ({
   );
 };
 
-export const KararMatabLiveChat: React.FC = () => {
+export const KararMatabLiveChat: React.FC<{
+  onOpenTrackPackage?: () => void;
+  trackLabel?: string;
+}> = ({ onOpenTrackPackage, trackLabel = 'Track My Package' }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [isRemoved, setIsRemoved] = useState(false);
   const [isLauncherHovered, setIsLauncherHovered] = useState(false);
@@ -400,22 +403,35 @@ export const KararMatabLiveChat: React.FC = () => {
   return createPortal(
     <>
       {isRemoved ? (
-        <motion.button
-          type="button"
-          initial={{ scale: 0.8, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          whileHover={{ scale: 1.05 }}
-          whileTap={{ scale: 0.95 }}
-          onClick={() => {
-            setIsRemoved(false);
-            setIsOpen(true);
-          }}
-          title="Restore AI Assistant"
-          className="fixed bottom-5 right-5 z-[998] inline-flex items-center gap-2 rounded-full bg-[#023F12] border border-emerald-400/40 px-4 py-2.5 text-xs font-bold text-white shadow-[0_10px_30px_rgba(2,63,18,0.35)] hover:bg-[#064E22] transition-colors cursor-pointer"
-        >
-          <RotateCcw className="h-3.5 w-3.5 text-emerald-300" />
-          <span>Show Assistant</span>
-        </motion.button>
+        <div className="fixed bottom-5 right-5 z-[998] flex flex-col items-end gap-2">
+          {onOpenTrackPackage && (
+            <motion.button
+              type="button"
+              whileHover={{ y: -1.5, scale: 1.02 }}
+              whileTap={{ scale: 0.97 }}
+              onClick={onOpenTrackPackage}
+              className="btn-sheen rounded-md bg-[#0AA725] px-3 py-1.5 sm:px-3.5 sm:py-2 text-[11px] sm:text-[13px] font-bold text-white shadow-sm hover:bg-[#098e20] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              {trackLabel}
+            </motion.button>
+          )}
+          <motion.button
+            type="button"
+            initial={{ scale: 0.8, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            whileHover={{ scale: 1.05 }}
+            whileTap={{ scale: 0.95 }}
+            onClick={() => {
+              setIsRemoved(false);
+              setIsOpen(true);
+            }}
+            title="Restore AI Assistant"
+            className="inline-flex items-center gap-2 rounded-full bg-[#023F12] border border-emerald-400/40 px-4 py-2.5 text-xs font-bold text-white shadow-[0_10px_30px_rgba(2,63,18,0.35)] hover:bg-[#064E22] transition-colors cursor-pointer"
+          >
+            <RotateCcw className="h-3.5 w-3.5 text-emerald-300" />
+            <span>Show Assistant</span>
+          </motion.button>
+        </div>
       ) : (
         <AnimatePresence>
           {!isOpen && (
@@ -425,49 +441,65 @@ export const KararMatabLiveChat: React.FC = () => {
               animate={{ scale: 1, opacity: 1, y: 0 }}
               exit={{ scale: 0.35, opacity: 0 }}
               transition={{ type: 'spring', stiffness: 360, damping: 26 }}
-              className="fixed bottom-5 right-5 z-[998] flex items-center gap-3"
-              onMouseEnter={() => setIsLauncherHovered(true)}
-              onMouseLeave={() => setIsLauncherHovered(false)}
+              className="fixed bottom-5 right-5 z-[998] flex flex-col items-end gap-2.5"
             >
-              {/* Floating "Need a hand?" hover pill */}
-              <AnimatePresence>
-                {isLauncherHovered && (
-                  <motion.div
-                    initial={{ opacity: 0, x: 10, scale: 0.92 }}
-                    animate={{ opacity: 1, x: 0, scale: 1 }}
-                    exit={{ opacity: 0, x: 8, scale: 0.94 }}
-                    transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                    className="pointer-events-none whitespace-nowrap rounded-full bg-white dark:bg-[#171A21] border border-black/8 dark:border-white/15 px-3.5 py-2 text-xs font-semibold text-[#111317] dark:text-white shadow-[0_10px_28px_rgba(0,0,0,0.16)]"
-                  >
-                    Need a hand?
-                  </motion.div>
-                )}
-              </AnimatePresence>
+              {onOpenTrackPackage && (
+                <motion.button
+                  type="button"
+                  whileHover={{ y: -1.5, scale: 1.02 }}
+                  whileTap={{ scale: 0.97 }}
+                  onClick={onOpenTrackPackage}
+                  className="btn-sheen rounded-md bg-[#0AA725] px-3 py-1.5 sm:px-3.5 sm:py-2 text-[11px] sm:text-[13px] font-bold text-white shadow-sm hover:bg-[#098e20] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  {trackLabel}
+                </motion.button>
+              )}
 
-              {/* Floating 3D Orb Button with subtle levitation + shadow */}
-              <motion.button
-                type="button"
-                aria-label="Open Karar Matab Herbal Assistant"
-                onClick={() => {
-                  setIsLauncherHovered(false);
-                  setIsOpen(true);
-                }}
-                whileHover={{ scale: 1.07 }}
-                whileTap={{ scale: 0.93 }}
-                animate={{ y: [0, -3.5, 0] }}
-                transition={{
-                  y: { duration: 3.4, repeat: Infinity, ease: 'easeInOut' },
-                }}
-                className="relative flex flex-col items-center cursor-pointer focus:outline-none"
+              <div
+                className="flex items-center gap-3"
+                onMouseEnter={() => setIsLauncherHovered(true)}
+                onMouseLeave={() => setIsLauncherHovered(false)}
               >
-                <BrandLogoOrb size="md" isHovered={isLauncherHovered} />
-                <motion.span
-                  aria-hidden="true"
-                  animate={{ scale: [1, 0.88, 1], opacity: [0.24, 0.14, 0.24] }}
-                  transition={{ duration: 3.4, repeat: Infinity, ease: 'easeInOut' }}
-                  className="mt-1.5 h-1.5 w-8 rounded-full bg-[#023F12]/40 blur-[4px]"
-                />
-              </motion.button>
+                {/* Floating "Need a hand?" hover pill */}
+                <AnimatePresence>
+                  {isLauncherHovered && (
+                    <motion.div
+                      initial={{ opacity: 0, x: 10, scale: 0.92 }}
+                      animate={{ opacity: 1, x: 0, scale: 1 }}
+                      exit={{ opacity: 0, x: 8, scale: 0.94 }}
+                      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                      className="pointer-events-none whitespace-nowrap rounded-full bg-white dark:bg-[#171A21] border border-black/8 dark:border-white/15 px-3.5 py-2 text-xs font-semibold text-[#111317] dark:text-white shadow-[0_10px_28px_rgba(0,0,0,0.16)]"
+                    >
+                      Need a hand?
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                {/* Floating 3D Orb Button with subtle levitation + shadow */}
+                <motion.button
+                  type="button"
+                  aria-label="Open Karar Matab Herbal Assistant"
+                  onClick={() => {
+                    setIsLauncherHovered(false);
+                    setIsOpen(true);
+                  }}
+                  whileHover={{ scale: 1.07 }}
+                  whileTap={{ scale: 0.93 }}
+                  animate={{ y: [0, -3.5, 0] }}
+                  transition={{
+                    y: { duration: 3.4, repeat: Infinity, ease: 'easeInOut' },
+                  }}
+                  className="relative flex flex-col items-center cursor-pointer focus:outline-none"
+                >
+                  <BrandLogoOrb size="md" isHovered={isLauncherHovered} />
+                  <motion.span
+                    aria-hidden="true"
+                    animate={{ scale: [1, 0.88, 1], opacity: [0.24, 0.14, 0.24] }}
+                    transition={{ duration: 3.4, repeat: Infinity, ease: 'easeInOut' }}
+                    className="mt-1.5 h-1.5 w-8 rounded-full bg-[#023F12]/40 blur-[4px]"
+                  />
+                </motion.button>
+              </div>
             </motion.div>
           )}
         </AnimatePresence>

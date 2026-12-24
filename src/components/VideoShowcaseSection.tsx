@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Play, Film, ArrowRight, Sparkles, ExternalLink, Loader2 } from 'lucide-react';
+import { Play, Film, ArrowRight, Sparkles, ExternalLink, Loader2, ShoppingCart } from 'lucide-react';
 import type { StoreVideo } from '../types/store';
 import {
   resolveClientVideoSource,
@@ -250,13 +250,17 @@ export const UniversalVideoPlayer: React.FC<UniversalVideoPlayerProps> = ({
 interface VideoShowcaseSectionProps {
   videos: StoreVideo[];
   onViewProduct?: (productId: string) => void;
+  onAddToCartProduct?: (productId: string) => void;
   getProductImage?: (productId?: string) => string | undefined;
+  getProductPriceLabel?: (productId?: string) => string | undefined;
 }
 
 export const VideoShowcaseSection: React.FC<VideoShowcaseSectionProps> = ({
   videos,
   onViewProduct,
+  onAddToCartProduct,
   getProductImage,
+  getProductPriceLabel,
 }) => {
   const [activeId, setActiveId] = useState<string>(videos[0]?.id || '');
   const [activeMeta, setActiveMeta] = useState<{
@@ -374,6 +378,18 @@ export const VideoShowcaseSection: React.FC<VideoShowcaseSectionProps> = ({
                   <span>Source</span>
                   <ExternalLink className="h-3 w-3" />
                 </a>
+              )}
+              {activeVideo.productId && onAddToCartProduct && (
+                <button
+                  type="button"
+                  onClick={() => onAddToCartProduct(activeVideo.productId!)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#0AA725] text-white px-3.5 py-2 text-xs font-extrabold shadow-sm hover:bg-[#098d20] transition-colors cursor-pointer"
+                >
+                  <ShoppingCart className="h-3.5 w-3.5" />
+                  <span>
+                    Add{getProductPriceLabel?.(activeVideo.productId) ? ` · ${getProductPriceLabel(activeVideo.productId)}` : ' to Cart'}
+                  </span>
+                </button>
               )}
               {activeVideo.productId && onViewProduct && (
                 <button
