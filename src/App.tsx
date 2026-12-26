@@ -4063,16 +4063,15 @@ export default function App() {
       />
 
       {/* 9d. Verified Customer Reviews */}
-      {isSectionEnabled('reviews') && reviews.length > 0 && (
-        <section className="bg-[#FAFAFA] dark:bg-[#081A0D] py-6 px-4 border-t border-gray-100 dark:border-emerald-900">
+      {isSectionEnabled('reviews') && (
+        <section className="bg-[#FAFAFA] dark:bg-[#081A0D] py-8 px-4 border-t border-gray-100 dark:border-emerald-900">
           <div className="mx-auto max-w-[1040px]">
-            <SectionHeadingAnimated
-              title={<>{lang === 'ur' ? t.customerReviews : getSectionTitle('reviews', 'Verified Customer Reviews')}</>}
-              lineClassName="h-[2px] w-12 sm:w-20 bg-[#276A31]"
-              headingClassName="text-[18px] sm:text-[21px] font-extrabold text-[#142314] dark:text-white text-center"
-            />
             <AnimatedReviewsAccordion
               reviews={reviews}
+              title={<>{lang === 'ur' ? t.customerReviews : getSectionTitle('reviews', 'Verified Customer Reviews')}</>}
+              products={products}
+              defaultUserName={session?.name || ''}
+              sessionToken={session?.token}
               onViewProduct={(rev) => {
                 const matched =
                   products.find((p) => p.id === rev.productId) ||
@@ -4086,6 +4085,10 @@ export default function App() {
                 } else {
                   navigate({ type: 'nav', pageId: 'herbal-remedies' });
                 }
+              }}
+              onReviewAdded={(rev) => {
+                setReviews((prev) => [rev, ...prev]);
+                fetchStorefront();
               }}
             />
           </div>

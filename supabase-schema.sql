@@ -172,6 +172,7 @@ CREATE TABLE IF NOT EXISTS public.reviews (
   rating INTEGER NOT NULL CHECK (rating >= 1 AND rating <= 5),
   comment TEXT NOT NULL,
   verified BOOLEAN NOT NULL DEFAULT FALSE,
+  is_hidden BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TEXT NOT NULL DEFAULT TO_CHAR(NOW(), 'Mon DD, YYYY')
 );
 
@@ -477,6 +478,9 @@ BEGIN
   END IF;
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'reviews' AND column_name = 'verified') THEN
     ALTER TABLE public.reviews ADD COLUMN verified BOOLEAN NOT NULL DEFAULT FALSE;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'reviews' AND column_name = 'is_hidden') THEN
+    ALTER TABLE public.reviews ADD COLUMN is_hidden BOOLEAN NOT NULL DEFAULT FALSE;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'reviews' AND column_name = 'created_at') THEN
     ALTER TABLE public.reviews ADD COLUMN created_at TEXT NOT NULL DEFAULT TO_CHAR(NOW(), 'Mon DD, YYYY');

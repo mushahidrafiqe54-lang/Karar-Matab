@@ -46,6 +46,43 @@ async function start() {
       });
     }
 
+    // Clean up any previously registered VitePWA dev service worker instead of
+    // letting Vite's SPA fallback serve text/html (which leaves broken SWs stuck).
+    const killerSwHandler = (_req: express.Request, res: express.Response) => {
+      res
+        .status(200)
+        .set({
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+        })
+        .send(`
+self.addEventListener('install', () => {
+  self.skipWaiting();
+});
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    try {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    } catch {}
+    try {
+      await self.registration.unregister();
+    } catch {}
+    try {
+      const windowClients = await self.clients.matchAll({ type: 'window' });
+      for (const client of windowClients) {
+        if (client && typeof client.navigate === 'function') {
+          client.navigate(client.url).catch(() => {});
+        }
+      }
+    } catch {}
+  })());
+});
+`);
+    };
+    app.get('/dev-sw.js', killerSwHandler);
+    app.get('/sw.js', killerSwHandler);
+
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(process.cwd(), 'dist');

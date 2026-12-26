@@ -201,16 +201,18 @@ export async function supabaseFetchStorefront(): Promise<{
         active: Boolean(c.active),
       }));
 
-      const reviews: CustomerReview[] = (reviewsRes.data || []).map((r: any) => ({
-        id: Number(r.id),
-        productId: String(r.product_id),
-        productTitle: titleMap.get(String(r.product_id)),
-        userName: String(r.user_name),
-        rating: Number(r.rating),
-        comment: String(r.comment),
-        verified: Boolean(r.verified),
-        createdAt: String(r.created_at),
-      }));
+      const reviews: CustomerReview[] = (reviewsRes.data || [])
+        .filter((r: any) => !Boolean(r.is_hidden))
+        .map((r: any) => ({
+          id: Number(r.id),
+          productId: String(r.product_id),
+          productTitle: titleMap.get(String(r.product_id)),
+          userName: String(r.user_name),
+          rating: Number(r.rating),
+          comment: String(r.comment),
+          verified: Boolean(r.verified),
+          createdAt: String(r.created_at),
+        }));
 
       const videos: StoreVideo[] =
         !videosRes.error && Array.isArray(videosRes.data)

@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, useMotionValue, useSpring } from 'motion/react';
-import { ArrowUp, X, RotateCcw, EyeOff, Square, Copy, Check, RefreshCw } from 'lucide-react';
+import { ArrowUp, X, RotateCcw, EyeOff, Square, Copy, Check, RefreshCw, PackageCheck } from 'lucide-react';
 import { GlowingOrbitalRing } from './MotionPrimitives';
 
 interface ChatMessage {
@@ -407,12 +407,14 @@ export const KararMatabLiveChat: React.FC<{
           {onOpenTrackPackage && (
             <motion.button
               type="button"
-              whileHover={{ y: -1.5, scale: 1.02 }}
-              whileTap={{ scale: 0.97 }}
+              whileHover={{ y: -1.5, scale: 1.06 }}
+              whileTap={{ scale: 0.94 }}
               onClick={onOpenTrackPackage}
-              className="btn-sheen rounded-md bg-[#0AA725] px-3 py-1.5 sm:px-3.5 sm:py-2 text-[11px] sm:text-[13px] font-bold text-white shadow-sm hover:bg-[#098e20] transition-colors whitespace-nowrap cursor-pointer"
+              title={trackLabel}
+              aria-label={trackLabel}
+              className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-white/95 bg-[#0AA725] text-white shadow-[0_8px_22px_rgba(10,167,37,0.35)] hover:bg-[#098e20] transition-colors cursor-pointer"
             >
-              {trackLabel}
+              <PackageCheck className="h-5 w-5" />
             </motion.button>
           )}
           <motion.button
@@ -444,15 +446,19 @@ export const KararMatabLiveChat: React.FC<{
               className="fixed bottom-5 right-5 z-[998] flex flex-col items-end gap-2.5"
             >
               {onOpenTrackPackage && (
-                <motion.button
-                  type="button"
-                  whileHover={{ y: -1.5, scale: 1.02 }}
-                  whileTap={{ scale: 0.97 }}
-                  onClick={onOpenTrackPackage}
-                  className="btn-sheen rounded-md bg-[#0AA725] px-3 py-1.5 sm:px-3.5 sm:py-2 text-[11px] sm:text-[13px] font-bold text-white shadow-sm hover:bg-[#098e20] transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  {trackLabel}
-                </motion.button>
+                <div className="flex w-[62px] justify-center">
+                  <motion.button
+                    type="button"
+                    whileHover={{ y: -1.5, scale: 1.06 }}
+                    whileTap={{ scale: 0.94 }}
+                    onClick={onOpenTrackPackage}
+                    title={trackLabel}
+                    aria-label={trackLabel}
+                    className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-white/95 bg-[#0AA725] text-white shadow-[0_8px_22px_rgba(10,167,37,0.35)] hover:bg-[#098e20] transition-colors cursor-pointer"
+                  >
+                    <PackageCheck className="h-5 w-5" />
+                  </motion.button>
+                </div>
               )}
 
               <div

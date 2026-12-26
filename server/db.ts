@@ -219,6 +219,7 @@ interface DatabaseState {
     rating: number;
     comment: string;
     verified: number;
+    is_hidden?: number;
     created_at: string;
   }>;
   wishlist: Array<{
@@ -1100,9 +1101,34 @@ class UniversalDatabase {
         rating: Number(rating),
         comment: String(comment),
         verified: Number(verified) ? 1 : 0,
+        is_hidden: 0,
         created_at: String(created_at || ''),
       });
       return { lastInsertRowid: id, changes: 1 };
+    }
+    if (lower.startsWith('update reviews set is_hidden = ? where id = ?')) {
+      const [isHidden, id] = params;
+      const rev = this.state.reviews.find((r) => r.id === Number(id));
+      if (rev) {
+        rev.is_hidden = Number(isHidden) ? 1 : 0;
+        return { lastInsertRowid: 0, changes: 1 };
+      }
+      return { lastInsertRowid: 0, changes: 0 };
+    }
+    if (lower.startsWith('update reviews set verified = ? where id = ?')) {
+      const [verified, id] = params;
+      const rev = this.state.reviews.find((r) => r.id === Number(id));
+      if (rev) {
+        rev.verified = Number(verified) ? 1 : 0;
+        return { lastInsertRowid: 0, changes: 1 };
+      }
+      return { lastInsertRowid: 0, changes: 0 };
+    }
+    if (lower.startsWith('delete from reviews where id = ?')) {
+      const id = Number(params[0]);
+      const len = this.state.reviews.length;
+      this.state.reviews = this.state.reviews.filter((r) => r.id !== id);
+      return { lastInsertRowid: 0, changes: len - this.state.reviews.length };
     }
 
     // STORE_SETTINGS
@@ -1591,6 +1617,7 @@ class UniversalDatabase {
           rating: r.rating,
           comment: r.comment,
           verified: r.verified,
+          is_hidden: r.is_hidden ? 1 : 0,
           created_at: r.created_at,
         };
       });

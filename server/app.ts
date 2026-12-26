@@ -2952,10 +2952,34 @@ async function getSerializedVideos(productTitleById: Map<string, string>) {
   }));
 }
 
+const hiddenReviewsFilePath = path.resolve(process.cwd(), 'data', 'hidden-reviews.json');
+
+function readHiddenReviewIds(): Set<number> {
+  try {
+    if (!fs.existsSync(hiddenReviewsFilePath)) return new Set();
+    const parsed = JSON.parse(fs.readFileSync(hiddenReviewsFilePath, 'utf8'));
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n > 0));
+  } catch {
+    return new Set();
+  }
+}
+
+function writeHiddenReviewIds(ids: Set<number>): void {
+  try {
+    const dir = path.dirname(hiddenReviewsFilePath);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(hiddenReviewsFilePath, JSON.stringify(Array.from(ids), null, 2), 'utf8');
+  } catch {
+    // ignore in read-only environments
+  }
+}
+
 // ---------- PUBLIC STOREFRONT ROUTES (LIVE SUPABASE READS) ----------
 router.get('/storefront', async (_req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.setHeader('Pragma', 'no-cache');
+  const hiddenReviewIds = readHiddenReviewIds();
 
   try {
     const [productsRes, sectionsRes, settingsRes, couponsRes, reviewsRes] = await Promise.all([
@@ -2963,7 +2987,7 @@ router.get('/storefront', async (_req, res) => {
       supabaseServer.from('homepage_sections').select('id, label, title, enabled, sort_order').order('sort_order', { ascending: true }),
       supabaseServer.from('store_settings').select('*').eq('id', 1).maybeSingle(),
       supabaseServer.from('coupons').select('code, type, value, active').eq('active', true),
-      supabaseServer.from('reviews').select('id, product_id, user_name, rating, comment, verified, created_at').order('id', { ascending: false }).limit(30),
+      supabaseServer.from('reviews').select('*').order('id', { ascending: false }).limit(50),
     ]);
 
     if (!productsRes.error && Array.isArray(productsRes.data) && productsRes.data.length > 0) {
@@ -3012,16 +3036,18 @@ router.get('/storefront', async (_req, res) => {
         active: Boolean(c.active),
       }));
 
-      const reviews = (reviewsRes.data || []).map((r: any) => ({
-        id: Number(r.id),
-        productId: String(r.product_id),
-        productTitle: productTitleById.get(String(r.product_id)) || undefined,
-        userName: String(r.user_name),
-        rating: Number(r.rating),
-        comment: String(r.comment),
-        verified: Boolean(r.verified),
-        createdAt: String(r.created_at),
-      }));
+      const reviews = (reviewsRes.data || [])
+        .filter((r: any) => !Boolean(r.is_hidden) && !hiddenReviewIds.has(Number(r.id)))
+        .map((r: any) => ({
+          id: Number(r.id),
+          productId: String(r.product_id),
+          productTitle: productTitleById.get(String(r.product_id)) || undefined,
+          userName: String(r.user_name),
+          rating: Number(r.rating),
+          comment: String(r.comment),
+          verified: Boolean(r.verified),
+          createdAt: String(r.created_at),
+        }));
 
       const videos = await getSerializedVideos(productTitleById);
 
@@ -3045,7 +3071,7 @@ router.get('/storefront', async (_req, res) => {
        FROM reviews r
        LEFT JOIN products p ON p.id = r.product_id
        ORDER BY r.id DESC
-       LIMIT 30`
+       LIMIT 50`
     )
     .all() as any[];
 
@@ -3074,16 +3100,18 @@ router.get('/storefront', async (_req, res) => {
       value: c.value,
       active: Boolean(c.active),
     })),
-    reviews: reviewRows.map((r) => ({
-      id: r.id,
-      productId: r.product_id,
-      productTitle: r.product_title || undefined,
-      userName: r.user_name,
-      rating: r.rating,
-      comment: r.comment,
-      verified: Boolean(r.verified),
-      createdAt: r.created_at,
-    })),
+    reviews: reviewRows
+      .filter((r) => !Boolean(r.is_hidden) && !hiddenReviewIds.has(Number(r.id)))
+      .map((r) => ({
+        id: r.id,
+        productId: r.product_id,
+        productTitle: r.product_title || undefined,
+        userName: r.user_name,
+        rating: r.rating,
+        comment: r.comment,
+        verified: Boolean(r.verified),
+        createdAt: r.created_at,
+      })),
     videos: await getSerializedVideos(new Map(products.map((p) => [p.id, p.title]))),
   });
 });
@@ -6225,6 +6253,155 @@ router.delete('/admin/videos/:id', requireAdmin, async (req: AuthenticatedReques
   }
 
   res.json({ ok: true });
+});
+
+// ---------- ADMIN-ONLY CUSTOMER REVIEWS MODERATION ROUTES ----------
+router.get('/admin/reviews', requireAdmin, async (req: AuthenticatedRequest, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const hiddenReviewIds = readHiddenReviewIds();
+  const { client: supa } = await getActiveSupabaseForUser(req.user);
+
+  try {
+    const [reviewsRes, productsRes] = await Promise.all([
+      supa.from('reviews').select('*').order('id', { ascending: false }).limit(200),
+      supa.from('products').select('id, title'),
+    ]);
+
+    if (!reviewsRes.error && Array.isArray(reviewsRes.data)) {
+      const titleById = new Map<string, string>(
+        (productsRes.data || []).map((p: any) => [String(p.id), String(p.title)])
+      );
+      const fallbackRows = db.prepare('SELECT id, title FROM products').all() as Array<{ id: string; title: string }>;
+      for (const p of fallbackRows) {
+        if (!titleById.has(p.id)) titleById.set(p.id, p.title);
+      }
+
+      return res.json({
+        reviews: reviewsRes.data.map((r: any) => ({
+          id: Number(r.id),
+          productId: String(r.product_id),
+          productTitle: titleById.get(String(r.product_id)) || undefined,
+          userName: String(r.user_name),
+          rating: Number(r.rating),
+          comment: String(r.comment),
+          verified: Boolean(r.verified),
+          isHidden: Boolean(r.is_hidden) || hiddenReviewIds.has(Number(r.id)),
+          createdAt: String(r.created_at || ''),
+        })),
+      });
+    }
+  } catch (err) {
+    console.warn('[Supabase /admin/reviews fallback]', err);
+  }
+
+  const localRows = db
+    .prepare(
+      `SELECT r.id, r.product_id, p.title as product_title, r.user_name, r.rating, r.comment, r.verified, r.created_at
+       FROM reviews r
+       LEFT JOIN products p ON p.id = r.product_id
+       ORDER BY r.id DESC
+       LIMIT 200`
+    )
+    .all() as any[];
+
+  res.json({
+    reviews: localRows.map((r) => ({
+      id: Number(r.id),
+      productId: String(r.product_id),
+      productTitle: r.product_title || undefined,
+      userName: String(r.user_name),
+      rating: Number(r.rating),
+      comment: String(r.comment),
+      verified: Boolean(r.verified),
+      isHidden: Boolean(r.is_hidden) || hiddenReviewIds.has(Number(r.id)),
+      createdAt: String(r.created_at || ''),
+    })),
+  });
+});
+
+router.patch('/admin/reviews/:id/visibility', requireAdmin, async (req: AuthenticatedRequest, res) => {
+  const reviewId = Number(req.params.id);
+  if (!Number.isFinite(reviewId) || reviewId <= 0) {
+    return res.status(400).json({ error: 'Invalid review ID.' });
+  }
+  const isHidden = Boolean(req.body?.isHidden);
+
+  const hiddenIds = readHiddenReviewIds();
+  if (isHidden) {
+    hiddenIds.add(reviewId);
+  } else {
+    hiddenIds.delete(reviewId);
+  }
+  writeHiddenReviewIds(hiddenIds);
+  db.prepare('UPDATE reviews SET is_hidden = ? WHERE id = ?').run(isHidden ? 1 : 0, reviewId);
+
+  try {
+    const { client: supa, hasAuthContext } = await getActiveSupabaseForUser(req.user);
+    if (hasAuthContext) {
+      const { error } = await supa
+        .from('reviews')
+        .update({ is_hidden: isHidden })
+        .eq('id', reviewId);
+      if (error && !/is_hidden|column/i.test(error.message || '')) {
+        console.warn('[Supabase review visibility update]', error.message);
+      }
+    }
+  } catch {
+    // fallback hiddenIds store already persisted above
+  }
+
+  res.json({ ok: true, id: reviewId, isHidden });
+});
+
+router.patch('/admin/reviews/:id/verify', requireAdmin, async (req: AuthenticatedRequest, res) => {
+  const reviewId = Number(req.params.id);
+  if (!Number.isFinite(reviewId) || reviewId <= 0) {
+    return res.status(400).json({ error: 'Invalid review ID.' });
+  }
+  const verified = Boolean(req.body?.verified);
+
+  const { client: supa, hasAuthContext } = await getActiveSupabaseForUser(req.user);
+  if (!hasAuthContext) {
+    return res.status(401).json({ error: await getMissingSupabaseAuthError(req.user?.email) });
+  }
+
+  const { error } = await supa
+    .from('reviews')
+    .update({ verified })
+    .eq('id', reviewId);
+
+  if (error) {
+    const formatted = formatSupabaseWriteError('Failed to update review verification status', error);
+    return res.status(formatted.status).json({ error: formatted.error });
+  }
+
+  db.prepare('UPDATE reviews SET verified = ? WHERE id = ?').run(verified ? 1 : 0, reviewId);
+  res.json({ ok: true, id: reviewId, verified });
+});
+
+router.delete('/admin/reviews/:id', requireAdmin, async (req: AuthenticatedRequest, res) => {
+  const reviewId = Number(req.params.id);
+  if (!Number.isFinite(reviewId) || reviewId <= 0) {
+    return res.status(400).json({ error: 'Invalid review ID.' });
+  }
+
+  const { client: supa, hasAuthContext } = await getActiveSupabaseForUser(req.user);
+  if (!hasAuthContext) {
+    return res.status(401).json({ error: await getMissingSupabaseAuthError(req.user?.email) });
+  }
+
+  const { error } = await supa.from('reviews').delete().eq('id', reviewId);
+  if (error) {
+    const formatted = formatSupabaseWriteError('Failed to delete review from Supabase', error);
+    return res.status(formatted.status).json({ error: formatted.error });
+  }
+
+  const hiddenIds = readHiddenReviewIds();
+  if (hiddenIds.delete(reviewId)) {
+    writeHiddenReviewIds(hiddenIds);
+  }
+  db.prepare('DELETE FROM reviews WHERE id = ?').run(reviewId);
+  res.json({ ok: true, id: reviewId });
 });
 
 // ---------- ADMIN EMAIL DIAGNOSTICS & TEST SEND ROUTES ----------

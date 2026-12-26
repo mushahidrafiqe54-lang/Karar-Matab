@@ -70,6 +70,7 @@ export interface CustomerReview {
   rating: number;
   comment: string;
   verified: boolean;
+  isHidden?: boolean;
   createdAt: string;
 }
 

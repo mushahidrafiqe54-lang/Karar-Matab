@@ -23,6 +23,10 @@ import {
   Video,
   Film,
   RefreshCw,
+  Star,
+  Eye,
+  EyeOff,
+  ShieldCheck,
 } from 'lucide-react';
 import { AdminLoginScreen } from './AdminLoginScreen';
 import { AdminOrdersTable } from './AdminOrdersTable';
@@ -34,6 +38,7 @@ import {
   UserSession,
   ProductType,
   StoreVideo,
+  CustomerReview,
 } from '../types/store';
 import { OrderRecord } from './CartDrawer';
 import { formatCurrency } from '../i18n/translations';
@@ -94,7 +99,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onBackHome,
 }) => {
   const [adminConfigured, setAdminConfigured] = useState<boolean | null>(null);
-  const [tab, setTab] = useState<'overview' | 'products' | 'orders' | 'videos' | 'sections' | 'settings'>('overview');
+  const [tab, setTab] = useState<'overview' | 'products' | 'orders' | 'reviews' | 'videos' | 'sections' | 'settings'>('overview');
 
   const [metrics, setMetrics] = useState({
     totalRevenue: 0,
@@ -205,6 +210,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+  const [adminReviews, setAdminReviews] = useState<CustomerReview[]>([]);
+  const [loadingReviews, setLoadingReviews] = useState(false);
+  const [reviewFilter, setReviewFilter] = useState<'all' | 'visible' | 'hidden'>('all');
+  const [reviewActionId, setReviewActionId] = useState<number | null>(null);
+  const [confirmDeleteReviewId, setConfirmDeleteReviewId] = useState<number | null>(null);
+  const [reviewNotice, setReviewNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
     setSectionDrafts(sections);
@@ -223,8 +234,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const loadAdminOverview = useCallback(async () => {
     if (!session?.token || session.role !== 'admin') return;
+    setLoadingReviews(true);
     try {
-      const [resp, emailResp, custResp] = await Promise.all([
+      const [resp, emailResp, custResp, revResp] = await Promise.all([
         fetch('/api/admin/overview', {
           headers: { Authorization: `Bearer ${session.token}` },
         }),
@@ -232,6 +244,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           headers: { Authorization: `Bearer ${session.token}` },
         }).catch(() => null),
         fetch('/api/admin/customers', {
+          headers: { Authorization: `Bearer ${session.token}` },
+        }).catch(() => null),
+        fetch('/api/admin/reviews', {
           headers: { Authorization: `Bearer ${session.token}` },
         }).catch(() => null),
       ]);
@@ -257,8 +272,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setCustomersOrdersError(cData?.ordersError ? String(cData.ordersError) : null);
         setCustomersOrdersCount(typeof cData?.ordersCount === 'number' ? cData.ordersCount : null);
       }
+      if (revResp && revResp.ok) {
+        const rData = await revResp.json().catch(() => null);
+        if (rData && Array.isArray(rData.reviews)) {
+          setAdminReviews(rData.reviews);
+        }
+      }
     } catch {
       // ignore transient network check
+    } finally {
+      setLoadingReviews(false);
     }
   }, [session?.token, session?.role]);
 
@@ -273,6 +296,103 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       await loadAdminOverview();
     } finally {
       setRefreshingCustomers(false);
+    }
+  };
+
+  const handleToggleReviewVisibility = async (rev: CustomerReview) => {
+    if (!session?.token || reviewActionId !== null) return;
+    const nextHidden = !Boolean(rev.isHidden);
+    setReviewActionId(rev.id);
+    setReviewNotice(null);
+    try {
+      const resp = await fetch(`/api/admin/reviews/${rev.id}/visibility`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.token}`,
+        },
+        body: JSON.stringify({ isHidden: nextHidden }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        setReviewNotice({ type: 'error', text: data.error || 'Could not update review visibility.' });
+        return;
+      }
+      setAdminReviews((prev) =>
+        prev.map((item) => (item.id === rev.id ? { ...item, isHidden: nextHidden } : item))
+      );
+      setReviewNotice({
+        type: 'success',
+        text: nextHidden
+          ? `Review by "${rev.userName}" is now hidden from the website.`
+          : `Review by "${rev.userName}" is now visible on the website.`,
+      });
+      await onRefreshStorefront();
+    } catch {
+      setReviewNotice({ type: 'error', text: 'Network error while updating review visibility.' });
+    } finally {
+      setReviewActionId(null);
+    }
+  };
+
+  const handleToggleReviewVerified = async (rev: CustomerReview) => {
+    if (!session?.token || reviewActionId !== null) return;
+    const nextVerified = !Boolean(rev.verified);
+    setReviewActionId(rev.id);
+    setReviewNotice(null);
+    try {
+      const resp = await fetch(`/api/admin/reviews/${rev.id}/verify`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.token}`,
+        },
+        body: JSON.stringify({ verified: nextVerified }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        setReviewNotice({ type: 'error', text: data.error || 'Could not update review badge.' });
+        return;
+      }
+      setAdminReviews((prev) =>
+        prev.map((item) => (item.id === rev.id ? { ...item, verified: nextVerified } : item))
+      );
+      setReviewNotice({
+        type: 'success',
+        text: nextVerified
+          ? `Marked "${rev.userName}" as Verified Buyer.`
+          : `Updated "${rev.userName}" badge to Customer.`,
+      });
+      await onRefreshStorefront();
+    } catch {
+      setReviewNotice({ type: 'error', text: 'Network error while updating review badge.' });
+    } finally {
+      setReviewActionId(null);
+    }
+  };
+
+  const handleDeleteReview = async (reviewId: number) => {
+    if (!session?.token || reviewActionId !== null) return;
+    setReviewActionId(reviewId);
+    setReviewNotice(null);
+    try {
+      const resp = await fetch(`/api/admin/reviews/${reviewId}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${session.token}` },
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        setReviewNotice({ type: 'error', text: data.error || 'Could not delete review.' });
+        return;
+      }
+      setAdminReviews((prev) => prev.filter((r) => r.id !== reviewId));
+      setConfirmDeleteReviewId(null);
+      setReviewNotice({ type: 'success', text: 'Review permanently deleted from database & website.' });
+      await onRefreshStorefront();
+    } catch {
+      setReviewNotice({ type: 'error', text: 'Network error while deleting review.' });
+    } finally {
+      setReviewActionId(null);
     }
   };
 
@@ -779,6 +899,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   { id: 'overview' as const, label: 'Overview & Alerts', icon: BarChart3 },
                   { id: 'products' as const, label: `Products (${products.length})`, icon: Package },
                   { id: 'orders' as const, label: `Orders (${orders.length})`, icon: ShoppingBag },
+                  { id: 'reviews' as const, label: `Reviews (${adminReviews.length})`, icon: Star },
                   { id: 'videos' as const, label: `Videos (${videos.length})`, icon: Video },
                   { id: 'sections' as const, label: 'Homepage Sections', icon: LayoutGrid },
                   { id: 'settings' as const, label: 'Settings & Coupons', icon: Settings },
@@ -1997,6 +2118,251 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </div>
             )}
+
+            {tab === 'reviews' && (() => {
+              const hiddenCount = adminReviews.filter((r) => Boolean(r.isHidden)).length;
+              const visibleCount = adminReviews.length - hiddenCount;
+              const filteredReviews = adminReviews.filter((r) => {
+                if (reviewFilter === 'visible') return !r.isHidden;
+                if (reviewFilter === 'hidden') return Boolean(r.isHidden);
+                return true;
+              });
+
+              return (
+                <div className="space-y-5">
+                  {/* Top Header Card */}
+                  <div className="rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h2 className="flex items-center gap-2 text-sm font-extrabold text-[#142314] dark:text-white">
+                          <Star className="h-4 w-4 text-[#F59E0B] fill-[#F59E0B]" />
+                          Customer Reviews Moderation
+                        </h2>
+                        <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                          Hide/show reviews on the storefront or permanently remove reviews from the database.
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="inline-flex rounded-xl border border-gray-200 dark:border-[#1E3522] bg-gray-50 dark:bg-[#0B160D] p-1 text-[11px] font-bold">
+                          {(
+                            [
+                              { id: 'all', label: `All (${adminReviews.length})` },
+                              { id: 'visible', label: `Visible (${visibleCount})` },
+                              { id: 'hidden', label: `Hidden (${hiddenCount})` },
+                            ] as const
+                          ).map((pill) => (
+                            <button
+                              key={pill.id}
+                              type="button"
+                              onClick={() => setReviewFilter(pill.id)}
+                              className={`rounded-lg px-3 py-1 transition-colors cursor-pointer ${
+                                reviewFilter === pill.id
+                                  ? 'bg-[#024414] text-white'
+                                  : 'text-gray-600 dark:text-gray-300 hover:text-[#142314]'
+                              }`}
+                            >
+                              {pill.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={loadAdminOverview}
+                          disabled={loadingReviews}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 dark:border-[#2B4B30] bg-white dark:bg-[#0B160D] px-3 py-1.5 text-xs font-bold text-[#024414] dark:text-emerald-300 hover:border-[#0AA725] disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          <RefreshCw className={`h-3.5 w-3.5 ${loadingReviews ? 'animate-spin' : ''}`} />
+                          <span>Refresh</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {reviewNotice && (
+                      <div
+                        className={`mt-4 rounded-xl border px-3.5 py-2.5 text-xs font-bold ${
+                          reviewNotice.type === 'error'
+                            ? 'border-red-200 bg-red-50 text-red-700'
+                            : 'border-emerald-200 bg-[#EFF9EE] text-[#024414]'
+                        }`}
+                      >
+                        {reviewNotice.text}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Reviews List */}
+                  <div className="rounded-2xl border border-gray-200 dark:border-[#1E3522] bg-white dark:bg-[#101E13] p-5">
+                    {loadingReviews && adminReviews.length === 0 ? (
+                      <div className="flex items-center justify-center gap-2 py-12 text-xs font-semibold text-gray-500">
+                        <Loader2 className="h-4 w-4 animate-spin text-[#0AA725]" />
+                        Loading customer reviews...
+                      </div>
+                    ) : filteredReviews.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-gray-200 dark:border-[#2B4B30] py-12 text-center text-xs text-gray-500 dark:text-gray-400">
+                        {reviewFilter === 'all'
+                          ? 'No customer reviews found yet.'
+                          : `No ${reviewFilter} reviews found.`}
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {filteredReviews.map((rev) => {
+                          const matchedProd = products.find((p) => p.id === rev.productId);
+                          const isBusy = reviewActionId === rev.id;
+                          const stars = Math.max(1, Math.min(5, Math.round(rev.rating || 5)));
+
+                          return (
+                            <div
+                              key={rev.id}
+                              className={`flex flex-col justify-between gap-4 rounded-xl border p-4 sm:flex-row sm:items-center transition-colors ${
+                                rev.isHidden
+                                  ? 'border-amber-200/80 dark:border-amber-900/60 bg-amber-50/40 dark:bg-amber-950/15'
+                                  : 'border-gray-200 dark:border-[#1E3522] bg-[#FAFBF9] dark:bg-[#0B160D]'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1 space-y-1.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-sm font-extrabold text-[#142314] dark:text-white">
+                                    {rev.userName}
+                                  </span>
+
+                                  <div className="flex items-center gap-0.5 text-[#F59E0B]">
+                                    {Array.from({ length: 5 }).map((_, i) => (
+                                      <Star
+                                        key={i}
+                                        className={`h-3.5 w-3.5 ${
+                                          i < stars ? 'fill-current' : 'text-gray-300 dark:text-emerald-900'
+                                        }`}
+                                      />
+                                    ))}
+                                  </div>
+
+                                  <span
+                                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                      rev.verified
+                                        ? 'bg-emerald-100 text-[#024414] dark:bg-emerald-950/70 dark:text-emerald-300'
+                                        : 'bg-gray-100 text-gray-600 dark:bg-emerald-950/40 dark:text-gray-300'
+                                    }`}
+                                  >
+                                    {rev.verified ? 'Verified' : 'Customer'}
+                                  </span>
+
+                                  <span
+                                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                      rev.isHidden
+                                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+                                        : 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+                                    }`}
+                                  >
+                                    {rev.isHidden ? 'Hidden' : 'Visible'}
+                                  </span>
+
+                                  {rev.createdAt && (
+                                    <span className="text-[11px] text-gray-400">
+                                      • {rev.createdAt}
+                                    </span>
+                                  )}
+                                </div>
+
+                                <p className="text-xs leading-relaxed text-gray-700 dark:text-gray-200">
+                                  &ldquo;{rev.comment}&rdquo;
+                                </p>
+
+                                <div className="flex items-center gap-2 pt-0.5">
+                                  {matchedProd?.image && (
+                                    <img
+                                      src={matchedProd.image}
+                                      alt={matchedProd.title}
+                                      className="h-6 w-6 rounded object-contain bg-white border border-gray-200"
+                                    />
+                                  )}
+                                  <span className="text-[11px] font-semibold text-[#0E6F4E] dark:text-emerald-300">
+                                    Product: {rev.productTitle || matchedProd?.title || rev.productId}
+                                  </span>
+                                </div>
+                              </div>
+
+                              {/* Actions: Hide/Show, Verify/Unverify, Delete */}
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleToggleReviewVisibility(rev)}
+                                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                                    rev.isHidden
+                                      ? 'border-emerald-200 bg-[#EFF9EE] text-[#024414] hover:bg-emerald-100'
+                                      : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                                  }`}
+                                >
+                                  {rev.isHidden ? (
+                                    <>
+                                      <Eye className="h-3.5 w-3.5" />
+                                      <span>Show</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <EyeOff className="h-3.5 w-3.5" />
+                                      <span>Hide</span>
+                                    </>
+                                  )}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleToggleReviewVerified(rev)}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-[#2B4B30] bg-white dark:bg-[#101E13] px-3 py-1.5 text-[11px] font-bold text-gray-700 dark:text-emerald-200 hover:border-[#0AA725] transition-colors cursor-pointer disabled:opacity-50"
+                                >
+                                  <ShieldCheck className="h-3.5 w-3.5 text-[#0AA725]" />
+                                  <span>{rev.verified ? 'Unverify' : 'Verify'}</span>
+                                </button>
+
+                                {confirmDeleteReviewId === rev.id ? (
+                                  <div className="inline-flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => handleDeleteReview(rev.id)}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-red-700 transition-colors cursor-pointer disabled:opacity-50"
+                                    >
+                                      {isBusy ? (
+                                        <Loader2 className="h-3 w-3 animate-spin" />
+                                      ) : (
+                                        <Trash2 className="h-3 w-3" />
+                                      )}
+                                      <span>Confirm Delete</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => setConfirmDeleteReviewId(null)}
+                                      className="rounded-lg border border-gray-200 px-2.5 py-1.5 text-[11px] font-bold text-gray-600 hover:bg-gray-100 transition-colors cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => setConfirmDeleteReviewId(rev.id)}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-[11px] font-bold text-red-700 hover:bg-red-100 transition-colors cursor-pointer disabled:opacity-50"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                    <span>Remove</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
 
             {tab === 'settings' && (
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
